@@ -1,6 +1,5 @@
 package com.fluxshare.app
 
-import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -13,8 +12,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -46,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,38 +51,26 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
-import java.util.Locale
 import kotlin.concurrent.thread
 
-private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, XO, MEMORY, G2048 }
-
-private val ICONS = listOf(
-    "Blue" to (Color(0xFF6CC0FF) to Color(0xFF1A52E0)),
-    "Dark" to (Color(0xFF3A4254) to Color(0xFF0D1017)),
-    "Green" to (Color(0xFF4ADE9B) to Color(0xFF047857)),
-    "Purple" to (Color(0xFFC084FC) to Color(0xFF6D28D9)),
-)
+private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, GAME }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
-        setContent { App(prefs) }
+        Config.load(getSharedPreferences("prefs", MODE_PRIVATE))
+        setContent { App() }
     }
 }
 
 @Composable
-private fun App(prefs: SharedPreferences) {
-    var theme by remember { mutableStateOf(prefs.getInt("theme", 0)) }
-    var lang by remember {
-        mutableStateOf(prefs.getString("lang", null) ?: if (Locale.getDefault().language == "ar") "ar" else "en")
-    }
-    var introDone by remember { mutableStateOf(prefs.getBoolean("intro", false)) }
-    val dark = if (theme == 0) isSystemInDarkTheme() else theme == 2
-    val s = remember(lang) { S(lang == "ar") }
-    val colors = if (dark) darkColorScheme(primary = Color(0xFF7CB8FF)) else lightColorScheme(primary = Color(0xFF1F5FE6))
-    val direction = if (s.ar) LayoutDirection.Rtl else LayoutDirection.Ltr
+private fun App() {
+    val dark = if (Config.theme == 0) isSystemInDarkTheme() else Config.theme == 2
+    val s = remember(Config.lang) { S(Config.lang) }
+    val accent = ACCENTS.getOrElse(Config.accent) { ACCENTS[0] }
+    val colors = if (dark) darkColorScheme(primary = accent.first, onPrimary = Color(0xFF07101F))
+    else lightColorScheme(primary = accent.second)
+    val direction = if (s.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     val activity = LocalContext.current as ComponentActivity
     SideEffect {
@@ -92,125 +78,87 @@ private fun App(prefs: SharedPreferences) {
         activity.window.decorView.systemUiVisibility =
             if (dark) 0 else android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         activity.window.statusBarColor = if (dark) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
+        if (Config.keepOn) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    var splash by remember { mutableStateOf(true) }
+    var splash by remember { mutableStateOf(Config.intro) }
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
         MaterialTheme(colorScheme = colors) {
             Surface(Modifier.fillMaxSize()) {
-                if (splash) {
-                    Splash(s) { splash = false }
-                } else if (!introDone) {
-                    Intro(s) {
-                        prefs.edit().putBoolean("intro", true).apply()
-                        introDone = true
-                    }
-                } else {
-                    Main(
-                        s, theme, lang,
-                        onTheme = { theme = it; prefs.edit().putInt("theme", it).apply() },
-                        onLang = { lang = it; prefs.edit().putString("lang", it).apply() },
-                        prefs = prefs,
-                        onReplay = { introDone = false; splash = true },
-                    )
-                }
+                Main(s)
+                if (splash) Splash { splash = false }
             }
         }
     }
 }
 
 @Composable
-fun Logo(size: Int, icon: String = "Blue") {
-    val (a, b) = ICONS.first { it.first == icon }.second
-    val art = when (icon) {
-        "Dark" -> R.drawable.ic_plane
-        "Green" -> R.drawable.ic_orbit
-        "Purple" -> R.drawable.ic_bolt
-        else -> R.drawable.ic_fg
-    }
+fun Logo(size: Int) {
     Box(
         Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp))
-            .background(Brush.linearGradient(listOf(a, b))),
+            .background(Brush.linearGradient(listOf(Color(0xFF6CC0FF), Color(0xFF1A52E0)))),
         contentAlignment = Alignment.Center,
     ) {
-        Image(painterResource(art), null, Modifier.requiredSize((size * 1.4f).dp))
-    }
-}
-
-@Composable
-private fun Intro(s: S, onDone: () -> Unit) {
-    var page by remember { mutableStateOf(0) }
-    val (title, body) = s.intro[page]
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Logo(128)
-        Spacer(Modifier.height(32.dp))
-        Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(12.dp))
-        Text(body, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(40.dp))
-        BigButton(if (page == s.intro.lastIndex) s.start else s.next) {
-            if (page == s.intro.lastIndex) onDone() else page++
-        }
+        Image(painterResource(R.drawable.ic_fg), null, Modifier.requiredSize((size * 1.4f).dp))
     }
 }
 
 @Composable
 fun BigButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth().height(56.dp), enabled = enabled, shape = RoundedCornerShape(18.dp)) { Text(text, fontSize = 18.sp) }
+    Button(onClick, Modifier.fillMaxWidth().height(56.dp), enabled = enabled, shape = RoundedCornerShape(18.dp)) {
+        Text(text, fontSize = 18.sp)
+    }
 }
 
 @Composable
-private fun Main(
-    s: S, theme: Int, lang: String,
-    onTheme: (Int) -> Unit, onLang: (String) -> Unit, prefs: SharedPreferences, onReplay: () -> Unit,
-) {
+private fun Main(s: S) {
     var screen by remember { mutableStateOf(Screen.HOME) }
+    var game by remember { mutableStateOf(0) }
     var items by remember { mutableStateOf(listOf<Item>()) }
     var session by remember { mutableStateOf<Session?>(null) }
-
-    fun leave() {
-        val current = session
-        when {
-            current != null -> { current.cancel(); session = null; items = emptyList(); screen = Screen.HOME }
-            screen == Screen.APPS -> screen = Screen.SEND
-            else -> screen = Screen.HOME
-        }
-    }
-    BackHandler(screen != Screen.HOME || session != null) { leave() }
+    val context = LocalContext.current
 
     fun open(target: Screen) {
         session?.cancel()
         session = null
         screen = target
     }
-    val context = LocalContext.current
+    fun leave() {
+        if (session != null) {
+            items = emptyList()
+            open(Screen.HOME)
+        } else {
+            screen = if (screen == Screen.APPS) Screen.SEND else Screen.HOME
+        }
+    }
+    BackHandler(screen != Screen.HOME || session != null) { leave() }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        TopBar(s, onHome = { open(Screen.HOME) }, onInvite = { invite(context, s) }, onSettings = { open(Screen.SETTINGS) })
-        Tabs(
-            s,
-            selected = when (screen) {
-                Screen.SEND, Screen.APPS -> 0
-                Screen.RECEIVE -> 1
-                Screen.FILES -> 2
-                else -> -1
-            },
-        ) { i ->
-            val target = listOf(Screen.SEND, Screen.RECEIVE, Screen.FILES)[i]
-            if (screen != target) open(target)
+        // Settings and games are full pages of their own, without the tabs.
+        if (screen == Screen.SETTINGS || screen == Screen.GAME) {
+            PageHeader(if (screen == Screen.SETTINGS) s.settings else s.games) { leave() }
+        } else {
+            TopBar(s, onHome = { open(Screen.HOME) }, onInvite = { invite(context, s) }, onSettings = { open(Screen.SETTINGS) })
+            Tabs(
+                s,
+                selected = when (screen) {
+                    Screen.SEND, Screen.APPS -> 0
+                    Screen.RECEIVE -> 1
+                    Screen.FILES -> 2
+                    else -> -1
+                },
+            ) { i ->
+                val target = listOf(Screen.SEND, Screen.RECEIVE, Screen.FILES)[i]
+                if (screen != target) open(target)
+            }
         }
         Spacer(Modifier.height(12.dp))
         val current = session
         if (current != null) {
             Transfer(s, current) { leave() }
         } else when (screen) {
-            Screen.HOME -> Home(s) { game ->
-                screen = listOf(Screen.XO, Screen.MEMORY, Screen.G2048)[game]
-            }
+            Screen.HOME -> Home(s) { game = it; screen = Screen.GAME }
             Screen.SEND -> Send(s, items, { items = it }, { screen = Screen.APPS }) { host, port ->
                 session = Sender(host, port, items)
             }
@@ -220,10 +168,8 @@ private fun Main(
                 LaunchedEffect(Unit) { session = Receiver(app) }
             }
             Screen.FILES -> MyFiles(s)
-            Screen.SETTINGS -> Settings(s, theme, lang, onTheme, onLang, prefs, onReplay)
-            Screen.XO -> TicTacToe(s)
-            Screen.MEMORY -> Memory(s)
-            Screen.G2048 -> Game2048(s)
+            Screen.SETTINGS -> SettingsPage(s)
+            Screen.GAME -> PlayGame(game, s)
         }
     }
 }
@@ -300,13 +246,14 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
     var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
     var chosen by remember { mutableStateOf(setOf<AppInfo>()) }
     LaunchedEffect(Unit) {
+        val showSystem = Config.systemApps
         thread {
             val pm = context.packageManager
             val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             apps = pm.queryIntentActivities(launcher, 0)
                 .map { it.activityInfo.applicationInfo }
                 .distinctBy { it.packageName }
-                .filter { it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0 }
+                .filter { showSystem || it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0 }
                 .map {
                     AppInfo(
                         it.loadLabel(pm).toString(), File(it.sourceDir),
@@ -322,7 +269,7 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
         return
     }
     LazyVerticalGrid(
-        GridCells.Fixed(4),
+        GridCells.Fixed(Config.columns),
         Modifier.weight(1f),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -370,6 +317,10 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
             val advertiser = Advertiser(context, receiver.port)
             onDispose { advertiser.stop() }
         }
+    }
+    val view = LocalView.current
+    LaunchedEffect(session.phase) {
+        if (session.phase == Phase.CONFIRM || session.phase == Phase.DONE) buzz(view)
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -422,60 +373,5 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
         if (session.phase != Phase.DONE && session.phase != Phase.FAILED) {
             TextButton(close) { Text(s.cancel) }
         }
-    }
-}
-
-private fun setIcon(context: Context, chosen: String) {
-    val pm = context.packageManager
-    fun set(name: String, on: Boolean) = pm.setComponentEnabledSetting(
-        ComponentName(context.packageName, "com.fluxshare.app.Icon$name"),
-        if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-        PackageManager.DONT_KILL_APP,
-    )
-    set(chosen, true) // enable first so there is always one launcher entry
-    ICONS.filter { it.first != chosen }.forEach { set(it.first, false) }
-}
-
-@Composable
-private fun Settings(
-    s: S, theme: Int, lang: String,
-    onTheme: (Int) -> Unit, onLang: (String) -> Unit, prefs: SharedPreferences, onReplay: () -> Unit,
-) {
-    val context = LocalContext.current.applicationContext
-    var icon by remember { mutableStateOf(prefs.getString("icon", "Blue") ?: "Blue") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(s.settings, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(s.theme, fontWeight = FontWeight.Bold)
-        s.themes.forEachIndexed { i, label -> Choice(label, theme == i) { onTheme(i) } }
-        Text(s.language, fontWeight = FontWeight.Bold)
-        Choice("العربية", lang == "ar") { onLang("ar") }
-        Choice("English", lang == "en") { onLang("en") }
-        Text(s.appIcon, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            ICONS.forEach { (name, _) ->
-                Column(
-                    Modifier.clickable {
-                        setIcon(context, name)
-                        prefs.edit().putString("icon", name).apply()
-                        icon = name
-                    }.padding(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Logo(60, name)
-                    RadioButton(icon == name, null, Modifier.padding(top = 8.dp))
-                }
-            }
-        }
-        Text(s.iconNote, fontSize = 12.sp)
-        TextButton(onReplay) { Text(s.replay) }
-    }
-}
-
-@Composable
-private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected, null)
-        Spacer(Modifier.width(12.dp))
-        Text(label)
     }
 }

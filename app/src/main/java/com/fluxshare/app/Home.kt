@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,38 +43,6 @@ import kotlin.concurrent.thread
 
 private val BRAND = Brush.linearGradient(listOf(Color(0xFF4AA8FF), Color(0xFF1A52E0)))
 
-/** Animated opening shown on every launch. Tap to skip. */
-@Composable
-fun Splash(s: S, onDone: () -> Unit) {
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        anim.animateTo(1f, tween(1100, easing = FastOutSlowInEasing))
-        delay(700)
-        onDone()
-    }
-    Column(
-        Modifier.fillMaxSize().background(BRAND).clickable { onDone() },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(Modifier.graphicsLayer {
-            val v = anim.value
-            scaleX = 0.4f + 0.6f * v
-            scaleY = 0.4f + 0.6f * v
-            rotationZ = -180f * (1f - v)
-            alpha = v
-        }) { Logo(150) }
-        Spacer(Modifier.height(24.dp))
-        Column(
-            Modifier.graphicsLayer { alpha = anim.value; translationY = 80f * (1f - anim.value) },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("FluxShare", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold)
-            Text(s.tagline, color = Color.White, textAlign = TextAlign.Center)
-        }
-    }
-}
-
 @Composable
 fun TopBar(s: S, onHome: () -> Unit, onInvite: () -> Unit, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -87,25 +58,36 @@ fun TopBar(s: S, onHome: () -> Unit, onInvite: () -> Unit, onSettings: () -> Uni
 }
 
 @Composable
+fun PageHeader(title: String, back: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        IconButton(back) { Text(if (rtl) "→" else "←", fontSize = 26.sp) }
+        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 fun Tabs(s: S, selected: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf(
-        R.drawable.i_send to s.send,
-        R.drawable.i_receive to s.receive,
-        R.drawable.i_folder to s.myFiles,
+        Triple(R.drawable.i_send, s.send, listOf(Color(0xFF4AA8FF), Color(0xFF1A52E0))),
+        Triple(R.drawable.i_receive, s.receive, listOf(Color(0xFF4ADE9B), Color(0xFF059669))),
+        Triple(R.drawable.i_folder, s.myFiles, listOf(Color(0xFFFFC14D), Color(0xFFF07A1A))),
     )
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        tabs.forEachIndexed { i, (icon, label) ->
-            val on = i == selected
+        tabs.forEachIndexed { i, (icon, label, colors) ->
             Surface(
                 onClick = { onSelect(i) },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(20.dp),
-                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                color = if (i == selected) colors[1].copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
             ) {
-                Column(Modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(painterResource(icon), null, Modifier.size(28.dp))
-                    Spacer(Modifier.height(4.dp))
-                    Text(label, fontSize = 13.sp)
+                Column(Modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(48.dp).background(Brush.linearGradient(colors), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(painterResource(icon), null, Modifier.size(26.dp), tint = Color.White) }
+                    Spacer(Modifier.height(6.dp))
+                    Text(label, fontSize = 13.sp, maxLines = 1)
                 }
             }
         }
@@ -115,27 +97,30 @@ fun Tabs(s: S, selected: Int, onSelect: (Int) -> Unit) {
 @Composable
 fun Home(s: S, onGame: (Int) -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(BRAND).padding(24.dp)) {
-            Text(s.intro[0].first, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(BRAND).padding(20.dp)) {
+            Text(s.welcome, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(s.tagline, color = Color.White)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Button(
                 { invite(context, s) },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1A52E0)),
             ) { Text(s.invite) }
         }
         Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf(s.xo, s.memory, "2048").forEachIndexed { i, name ->
-                Card(onClick = { onGame(i) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        GameIcon(i)
-                        Spacer(Modifier.height(8.dp))
-                        Text(name, fontSize = 13.sp)
+        gameNames(s).withIndex().chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { (i, name) ->
+                    Card(onClick = { onGame(i) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            GameIcon(i)
+                            Spacer(Modifier.height(8.dp))
+                            Text(name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

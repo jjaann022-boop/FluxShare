@@ -30,7 +30,7 @@ class Advertiser(context: Context, localPort: Int) {
 
     init {
         val info = NsdServiceInfo().apply {
-            serviceName = "FluxShare " + Build.MODEL
+            serviceName = Config.deviceName.trim().take(20).ifEmpty { "FluxShare " + Build.MODEL }
             serviceType = TYPE
             setPort(localPort)
         }

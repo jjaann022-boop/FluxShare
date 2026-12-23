@@ -34,7 +34,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 @Composable
-private fun GameScreen(title: String, status: String, s: S, reset: () -> Unit, board: @Composable () -> Unit) {
+fun GameScreen(title: String, status: String, s: S, reset: () -> Unit, board: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Text(status, fontSize = 18.sp)
@@ -44,7 +44,7 @@ private fun GameScreen(title: String, status: String, s: S, reset: () -> Unit, b
 }
 
 @Composable
-private fun Grid(side: Int, cell: @Composable (Int) -> Unit) {
+fun Grid(side: Int, cell: @Composable (Int) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(side) { r ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -56,11 +56,11 @@ private fun Grid(side: Int, cell: @Composable (Int) -> Unit) {
     }
 }
 
-private val RED = Color(0xFFFF5C7A)
-private val BLUE = Color(0xFF3B8BFF)
+val RED = Color(0xFFFF5C7A)
+val BLUE = Color(0xFF3B8BFF)
 
 /** Draws an X or O stroke by stroke as [p] goes from 0 to 1. */
-private fun DrawScope.mark(x: Boolean, p: Float, color: Color, at: Offset, side: Float, width: Float) {
+fun DrawScope.mark(x: Boolean, p: Float, color: Color, at: Offset, side: Float, width: Float) {
     if (x) {
         val a = (p * 2).coerceAtMost(1f)
         val b = (p * 2 - 1).coerceIn(0f, 1f)
@@ -68,38 +68,6 @@ private fun DrawScope.mark(x: Boolean, p: Float, color: Color, at: Offset, side:
         if (b > 0f) drawLine(color, at + Offset(side, 0f), at + Offset(side - side * b, side * b), width, StrokeCap.Round)
     } else {
         drawArc(color, -90f, 360f * p, false, at, Size(side, side), style = Stroke(width, cap = StrokeCap.Round))
-    }
-}
-
-/** Hand-drawn icons for the three games on the home screen. */
-@Composable
-fun GameIcon(game: Int) {
-    val colors = listOf(
-        listOf(Color(0xFF7C5CFF), Color(0xFF4A2BD0)),
-        listOf(Color(0xFFFF9A5C), Color(0xFFE8456B)),
-        listOf(Color(0xFF34D3A6), Color(0xFF0B7F8F)),
-    )[game]
-    Canvas(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(colors))) {
-        val u = size.width / 56f
-        fun box(x: Float, y: Float, w: Float, h: Float, c: Color) =
-            drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(4 * u))
-        when (game) {
-            0 -> {
-                mark(true, 1f, Color.White, Offset(10 * u, 10 * u), 15 * u, 5 * u)
-                mark(false, 1f, Color.White, Offset(30 * u, 30 * u), 17 * u, 5 * u)
-            }
-            1 -> {
-                box(10f, 14f, 20f, 28f, Color.White.copy(alpha = 0.55f))
-                box(24f, 14f, 22f, 30f, Color.White)
-                drawCircle(colors[1], 6 * u, Offset(35 * u, 29 * u))
-            }
-            else -> {
-                box(10f, 10f, 17f, 17f, Color.White)
-                box(29f, 10f, 17f, 17f, Color.White.copy(alpha = 0.5f))
-                box(10f, 29f, 17f, 17f, Color.White.copy(alpha = 0.7f))
-                box(29f, 29f, 17f, 17f, Color(0xFFFFE066))
-            }
-        }
     }
 }
 
@@ -368,6 +336,6 @@ fun Game2048(s: S) {
                 }
             }
         }
-        Text(s.swipe, fontSize = 12.sp)
+        Text("← ↑ ↓ →", fontSize = 16.sp)
     }
 }
