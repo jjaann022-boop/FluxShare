@@ -107,7 +107,7 @@ fun TicTacToe(s: S) {
         }
     }
     val strike by animateFloatAsState(if (line != null) 1f else 0f, tween(450, delayMillis = 250), label = "strike")
-    GameScreen(s.xo, status, s, { board = List(9) { "" }; thinking = false }) {
+    GameScreen(gameNames(s)[0], status, s, { board = List(9) { "" }; thinking = false }) {
         Box {
             Grid(3) { i ->
                 val value = board[i]
@@ -167,7 +167,7 @@ fun Memory(s: S) {
         }
     }
     val status = if (found.size == cards.size) "${s.youWin}  ${s.moves}: $moves" else "${s.moves}: $moves"
-    GameScreen(s.memory, status, s, {
+    GameScreen(gameNames(s)[1], status, s, {
         cards = deck(); open = emptyList(); found = emptySet(); moves = 0
     }) {
         Grid(4) { i ->

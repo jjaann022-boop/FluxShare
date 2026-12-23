@@ -42,6 +42,7 @@ class S(lang: String) {
     val savedTo = t("الملفات في: التنزيلات / FluxShare", "Files are in Downloads / FluxShare", "Dans Téléchargements / FluxShare", "En Descargas / FluxShare", "İndirilenler / FluxShare içinde", "In Downloads / FluxShare", "В папке Загрузки / FluxShare", "در Downloads / FluxShare")
     val failed = t("فشل النقل أو تم إلغاؤه", "Transfer failed or was cancelled", "Échec ou annulation", "Falló o se canceló", "Başarısız veya iptal edildi", "Fehlgeschlagen oder abgebrochen", "Ошибка или отмена", "انتقال ناموفق یا لغو شد")
     val cancel = t("إلغاء", "Cancel", "Annuler", "Cancelar", "İptal", "Abbrechen", "Отмена", "لغو")
+    val back = t("رجوع", "Back", "Retour", "Volver", "Geri", "Zurück", "Назад", "بازگشت")
     val theme = t("الوضع", "Theme", "Thème", "Tema", "Tema", "Design", "Тема", "پوسته")
     val system = t("حسب الجهاز", "System", "Système", "Sistema", "Sistem", "System", "Системная", "سیستم")
     val light = t("فاتح", "Light", "Clair", "Claro", "Açık", "Hell", "Светлая", "روشن")
