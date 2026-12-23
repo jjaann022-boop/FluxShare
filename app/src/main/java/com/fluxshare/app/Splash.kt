@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,13 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,15 +92,15 @@ private fun flyers() = List(12) { i ->
 }
 
 /**
- * Files fly up, swaying, gather into the app icon, then the two arrows take off
- * in opposite directions as the app appears. Under 3 s; tap to skip.
+ * Files fly up, swaying, gather into the app icon, drop down and vanish
+ * as the app appears. Under 3 s; tap to skip.
  */
 @Composable
 fun Splash(onDone: () -> Unit) {
     val clock = remember { Animatable(0f) }
     val files = remember { flyers() }
     LaunchedEffect(Unit) {
-        clock.animateTo(1f, tween(3000, easing = LinearEasing))
+        clock.animateTo(1f, tween(2600, easing = LinearEasing))
         onDone()
     }
     val t = clock.value
@@ -118,8 +113,7 @@ fun Splash(onDone: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         val bottom = maxHeight.value / 2 + 60f
-        val side = maxWidth.value / 2 + 130f
-        files.forEach { f ->
+                files.forEach { f ->
             val rise = part(t, f.delay, f.delay + 0.34f)
             val merge = part(t, 0.44f + f.delay / 3, 0.60f + f.delay / 3)
             Box(
@@ -138,54 +132,22 @@ fun Splash(onDone: () -> Unit) {
             ) { FileBadge(f.kind) }
         }
         val icon = part(t, 0.54f, 0.68f)
-        // arrows keep accelerating until they have left the screen
-        val straight = part(t, 0.66f, 0.73f)
-        val fly = ((t - 0.73f) / 0.25f).coerceIn(0f, 1f).let { it * it }
-        val leave = part(t, 0.80f, 0.93f)
+        // once formed, the icon drops out of the screen
+        val drop = ((t - 0.76f) / 0.18f).coerceIn(0f, 1f).let { it * it }
         Box(
             Modifier.size(150.dp).graphicsLayer {
-                scaleX = 0.5f + 0.5f * icon
-                scaleY = 0.5f + 0.5f * icon
-                alpha = icon
+                translationY = (bottom + 100f) * drop * density
+                scaleX = (0.5f + 0.5f * icon) * (1f - 0.4f * drop)
+                scaleY = (0.5f + 0.5f * icon) * (1f - 0.4f * drop)
+                alpha = icon * (1f - drop)
             },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = 1f - leave }
-                    .background(Brush.linearGradient(listOf(Color(0xFF6CC0FF), Color(0xFF1A52E0))), RoundedCornerShape(38.dp)),
-            )
-            // the curved arrows straighten out just before they set off
-            listOf(R.drawable.arrow_top to 1f, R.drawable.arrow_bottom to -1f).forEach { (art, way) ->
-                // turn blue as the tile behind fades, so they stay visible on white
-                val ink = lerp(Color.White, Color(0xFF2B73F0), leave)
-                val move = Modifier.requiredSize(210.dp).graphicsLayer { translationX = way * side * fly * density }
-                Image(
-                    painterResource(art), null,
-                    move.graphicsLayer { alpha = 1f - straight },
-                    colorFilter = ColorFilter.tint(ink),
-                )
-                Canvas(move.graphicsLayer { alpha = straight }) {
-                    val y = size.height / 2 - way * 24.dp.toPx()
-                    fun x(dx: Float) = size.width / 2 + way * dx.dp.toPx()
-                    drawLine(ink, Offset(x(-40f), y), Offset(x(14f), y), 16.dp.toPx(), StrokeCap.Round)
-                    drawPath(
-                        Path().apply {
-                            moveTo(x(44f), y)
-                            lineTo(x(10f), y - 23.dp.toPx())
-                            lineTo(x(10f), y + 23.dp.toPx())
-                            close()
-                        },
-                        ink,
-                    )
-                }
-            }
-        }
+        ) { Logo(150) }
         Text(
             "FluxShare",
             fontSize = 30.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.offset(y = 120.dp).graphicsLayer { alpha = part(clock.value, 0.64f, 0.76f) },
+            modifier = Modifier.offset(y = 120.dp).graphicsLayer { alpha = part(clock.value, 0.64f, 0.74f) * (1f - part(clock.value, 0.78f, 0.90f)) },
         )
     }
 }
