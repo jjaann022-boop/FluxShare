@@ -133,7 +133,10 @@ fun GroupTransfer(s: S, group: List<Pair<String, Sender>>, close: () -> Unit) {
                             Text("${(sender.progress * 100).toInt()}%")
                         }
                         Phase.DONE -> Text("✓ " + s.success)
-                        Phase.FAILED -> Text(if (sender.stopped) "— " + s.cancelled else "✗ " + s.failed)
+                        Phase.FAILED -> {
+                            Text(if (sender.stopped) "— " + s.cancelled else "✗ " + s.failed)
+                            Text("\u200E${sender.error}", fontSize = 12.sp)
+                        }
                     }
                     if (sender.phase != Phase.DONE && sender.phase != Phase.FAILED) {
                         TextButton({ sender.stop() }) { Text(s.cancel) }

@@ -469,6 +469,7 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
             }
             Phase.FAILED -> {
                 Text(s.failed, fontSize = 20.sp, textAlign = TextAlign.Center)
+                Text("\u200E${session.error}", fontSize = 13.sp, textAlign = TextAlign.Center)
                 BigButton(s.back, onClick = close)
             }
         }

@@ -37,6 +37,9 @@ abstract class Session {
         protected set
     var answered by mutableStateOf(false)
         private set
+    /** Where and why it failed, shown to the user so problems can be reported. */
+    var error by mutableStateOf("")
+        private set
 
     @Volatile protected var socket: Socket? = null
     private val answers = LinkedBlockingQueue<Boolean>()
@@ -84,6 +87,8 @@ abstract class Session {
                 block()
                 phase = Phase.DONE
             } catch (e: Exception) {
+                val who = if (this is Sender) "S" else "R"
+                error = "$who-${phase.name}: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}"
                 phase = Phase.FAILED
             } finally {
                 record(this is Sender)
