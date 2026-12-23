@@ -183,6 +183,10 @@ fun MyFiles(s: S) {
         items(files) { f ->
             Card(
                 onClick = {
+                    if (f.name.endsWith(".apks")) {
+                        thread { installBundle(context, f.uri) }
+                        return@Card
+                    }
                     val view = Intent(Intent.ACTION_VIEW)
                         .setDataAndType(f.uri, f.type)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

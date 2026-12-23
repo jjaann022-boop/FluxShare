@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -14,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.view.WindowManager
@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Config.load(getSharedPreferences("prefs", MODE_PRIVATE))
+        if (savedInstanceState == null) clearBundles(this)
         setContent { App() }
     }
 }
@@ -231,7 +232,9 @@ private fun ColumnScope.Send(
     }
 }
 
-private class AppInfo(val label: String, val file: File, val split: Boolean, val icon: ImageBitmap)
+private class AppInfo(val label: String, val files: List<File>, val icon: ImageBitmap) {
+    val size = files.sumOf { it.length() }
+}
 
 private fun Drawable.render(): ImageBitmap {
     val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
@@ -255,10 +258,8 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
                 .distinctBy { it.packageName }
                 .filter { showSystem || it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0 }
                 .map {
-                    AppInfo(
-                        it.loadLabel(pm).toString(), File(it.sourceDir),
-                        !it.splitSourceDirs.isNullOrEmpty(), it.loadIcon(pm).render(),
-                    )
+                    val files = listOf(it.sourceDir) + it.splitSourceDirs.orEmpty().toList()
+                    AppInfo(it.loadLabel(pm).toString(), files.map(::File), it.loadIcon(pm).render())
                 }
                 .sortedBy { it.label.lowercase() }
         }
@@ -281,8 +282,7 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
                 Modifier
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                    .clickable(enabled = !app.split) { chosen = if (app in chosen) chosen - app else chosen + app }
-                    .alpha(if (app.split) 0.35f else 1f)
+                    .clickable { chosen = if (app in chosen) chosen - app else chosen + app }
                     .padding(vertical = 8.dp, horizontal = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -298,13 +298,22 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(app.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                Text(Formatter.formatShortFileSize(context, app.file.length()), fontSize = 10.sp)
+                Text(Formatter.formatShortFileSize(context, app.size), fontSize = 10.sp)
             }
         }
     }
-    if (list.any { it.split }) Text(s.splitApp, fontSize = 11.sp)
-    BigButton(s.done) {
-        onPick(chosen.map { app -> Item("${app.label}.apk", app.file.length()) { app.file.inputStream() } })
+    var preparing by remember { mutableStateOf(false) }
+    BigButton(if (preparing) s.preparing else s.done, enabled = !preparing) {
+        preparing = true
+        val picked = chosen.toList()
+        thread {
+            val result = runCatching { picked.map { appItem(context, it.label, it.files) } }
+            context.mainExecutor.execute {
+                preparing = false
+                result.onSuccess(onPick)
+                    .onFailure { Toast.makeText(context, s.prepareFailed, Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 }
 
@@ -363,6 +372,9 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
                 Text("✓", fontSize = 64.sp, color = MaterialTheme.colorScheme.primary)
                 Text(s.success, fontSize = 22.sp)
                 if (receiver != null) Text(s.savedTo, textAlign = TextAlign.Center)
+                if (receiver != null && session.files.any { it.first.endsWith(".apk") || it.first.endsWith(".apks") }) {
+                    Text(s.installHint, textAlign = TextAlign.Center)
+                }
                 BigButton(s.done, onClick = close)
             }
             Phase.FAILED -> {
