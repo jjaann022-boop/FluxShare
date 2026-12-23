@@ -8,39 +8,50 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
-import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.SequenceInputStream
+import java.util.Enumeration
 
 /*
  * Apps installed from a store are often several APK files ("split APKs").
- * They travel as one ".apks" file (a zip) and are installed together.
+ * They travel as one ".fxapk" file, built on the fly while sending, so there is
+ * no preparation step: for each APK, its name, its length, then its bytes.
  */
 
-fun clearBundles(context: Context) {
-    File(context.cacheDir, "bundles").deleteRecursively()
-}
-
-/** Turns one installed app into a single item ready to send. Call off the main thread. */
-fun appItem(context: Context, label: String, files: List<File>): Item {
+/** Turns one installed app into a single item ready to send. Reads nothing yet. */
+fun appItem(label: String, files: List<File>): Item {
     val name = label.replace('/', ' ').replace('\\', ' ')
     if (files.size == 1) {
         val apk = files[0]
         return Item("$name.apk", apk.length()) { apk.inputStream() }
     }
-    val dir = File(context.cacheDir, "bundles").apply { mkdirs() }
-    val bundle = File.createTempFile("app", ".apks", dir)
-    ZipOutputStream(bundle.outputStream().buffered()).use { zip ->
-        zip.setLevel(Deflater.NO_COMPRESSION) // APKs are already compressed
-        for (file in files) {
-            zip.putNextEntry(ZipEntry(file.name))
-            file.inputStream().use { it.copyTo(zip) }
-            zip.closeEntry()
+    val parts = files.map { file ->
+        val header = ByteArrayOutputStream()
+        DataOutputStream(header).apply {
+            writeUTF(file.name)
+            writeLong(file.length())
         }
+        header.toByteArray() to file
     }
-    return Item("$name.apks", bundle.length()) { bundle.inputStream() }
+    val total = parts.sumOf { (header, file) -> header.size + file.length() }
+    return Item("$name.fxapk", total) {
+        val streams = parts.asSequence().flatMap { (header, file) ->
+            sequence<InputStream> {
+                yield(ByteArrayInputStream(header))
+                yield(file.inputStream())
+            }
+        }.iterator()
+        SequenceInputStream(object : Enumeration<InputStream> {
+            override fun hasMoreElements() = streams.hasNext()
+            override fun nextElement() = streams.next()
+        })
+    }
 }
 
 /** Hands every APK in the bundle to the system installer, which asks the user first. */
@@ -54,12 +65,22 @@ fun installBundle(context: Context, uri: Uri) {
         )
         installer.openSession(id).use { session ->
             var count = 0
-            ZipInputStream(app.contentResolver.openInputStream(uri)!!.buffered()).use { zip ->
+            DataInputStream(app.contentResolver.openInputStream(uri)!!.buffered(CHUNK)).use { input ->
+                val buf = ByteArray(CHUNK)
                 while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (!entry.name.endsWith(".apk")) continue
-                    session.openWrite("part${count++}.apk", 0, -1).use { out ->
-                        zip.copyTo(out)
+                    val first = input.read()
+                    if (first < 0) break
+                    // the name was written with writeUTF: a two byte length, then the text
+                    val name = ByteArray((first shl 8) or input.readUnsignedByte())
+                    input.readFully(name)
+                    var left = input.readLong()
+                    session.openWrite("part${count++}.apk", 0, left).use { out ->
+                        while (left > 0) {
+                            val n = input.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
+                            if (n < 0) throw IOException("cut short")
+                            out.write(buf, 0, n)
+                            left -= n
+                        }
                         session.fsync(out)
                     }
                 }

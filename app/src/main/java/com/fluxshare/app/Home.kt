@@ -118,7 +118,7 @@ fun Home(s: S, onGame: (Int) -> Unit) {
             ) { Text(s.invite) }
         }
         Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        gameNames(s).withIndex().chunked(3).forEach { row ->
+        gameNames(s).withIndex().filter { it.index != 5 }.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { (i, name) ->
                     Card(onClick = { onGame(i) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
@@ -192,7 +192,7 @@ fun MyFiles(s: S) {
         items(files) { f ->
             Card(
                 onClick = {
-                    if (f.name.endsWith(".apks")) {
+                    if (f.name.endsWith(".fxapk")) {
                         thread { installBundle(context, f.uri) }
                         return@Card
                     }

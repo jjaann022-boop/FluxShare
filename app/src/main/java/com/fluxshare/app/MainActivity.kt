@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
-import android.widget.Toast
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.view.WindowManager
@@ -64,8 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Config.load(getSharedPreferences("prefs", MODE_PRIVATE))
-        if (savedInstanceState == null) clearBundles(this)
-        setContent { App() }
+                setContent { App() }
     }
 }
 
@@ -253,7 +251,10 @@ private fun ColumnScope.Send(
             }
         }
         Text(s.nearby, fontWeight = FontWeight.Bold)
-        if (browser.peers.isEmpty()) Text(s.searching)
+        if (browser.peers.isEmpty()) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Radar(150) }
+            Text(s.searching, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        }
         browser.peers.forEach { (name, target) ->
             OutlinedButton({ connect(target.first, target.second) }, Modifier.fillMaxWidth(), enabled = ready) {
                 Text(name)
@@ -269,6 +270,8 @@ private class AppInfo(val label: String, val files: List<File>, val icon: ImageB
     val size = files.sumOf { it.length() }
 }
 
+private var appCache: Pair<Boolean, List<AppInfo>>? = null
+
 private fun Drawable.render(): ImageBitmap {
     val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
     setBounds(0, 0, 144, 144)
@@ -279,7 +282,7 @@ private fun Drawable.render(): ImageBitmap {
 @Composable
 private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
     val context = LocalContext.current.applicationContext
-    var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
+    var apps by remember { mutableStateOf(appCache?.takeIf { it.first == Config.systemApps }?.second) }
     var chosen by remember { mutableStateOf(setOf<AppInfo>()) }
     LaunchedEffect(Unit) {
         val showSystem = Config.systemApps
@@ -295,6 +298,7 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
                     AppInfo(it.loadLabel(pm).toString(), files.map(::File), it.loadIcon(pm).render())
                 }
                 .sortedBy { it.label.lowercase() }
+                .also { appCache = showSystem to it }
         }
     }
     val list = apps
@@ -335,19 +339,7 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
             }
         }
     }
-    var preparing by remember { mutableStateOf(false) }
-    BigButton(if (preparing) s.preparing else s.done, enabled = !preparing) {
-        preparing = true
-        val picked = chosen.toList()
-        thread {
-            val result = runCatching { picked.map { appItem(context, it.label, it.files) } }
-            context.mainExecutor.execute {
-                preparing = false
-                result.onSuccess(onPick)
-                    .onFailure { Toast.makeText(context, s.prepareFailed, Toast.LENGTH_LONG).show() }
-            }
-        }
-    }
+    BigButton(s.done) { onPick(chosen.map { appItem(it.label, it.files) }) }
 }
 
 @Composable
@@ -371,7 +363,7 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
     ) {
         when (session.phase) {
             Phase.WAITING -> {
-                CircularProgressIndicator()
+                Radar(220)
                 Text(s.waiting, fontSize = 20.sp)
                 val addresses = remember { localAddresses() }
                 if (addresses.isEmpty()) Text(s.noNetwork, textAlign = TextAlign.Center)
@@ -405,7 +397,7 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
                 Text("✓", fontSize = 64.sp, color = MaterialTheme.colorScheme.primary)
                 Text(s.success, fontSize = 22.sp)
                 if (receiver != null) Text(s.savedTo, textAlign = TextAlign.Center)
-                if (receiver != null && session.files.any { it.first.endsWith(".apk") || it.first.endsWith(".apks") }) {
+                if (receiver != null && session.files.any { it.first.endsWith(".apk") || it.first.endsWith(".fxapk") }) {
                     Text(s.installHint, textAlign = TextAlign.Center)
                 }
                 BigButton(s.done, onClick = close)

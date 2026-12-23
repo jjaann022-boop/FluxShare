@@ -110,7 +110,6 @@ fun PlayGame(game: Int, s: S) {
             2 -> Game2048(s)
             3 -> Snake(name, s)
             4 -> Mole(name, s)
-            5 -> RockPaper(name, s)
             6 -> GuessNumber(name, s)
             7 -> Simon(name, s)
             8 -> Puzzle15(name, s)
@@ -213,30 +212,6 @@ private fun Mole(name: String, s: S) {
         Grid(3) { i ->
             Cell(if (i == spot) Color(0xFFB45309) else MaterialTheme.colorScheme.surfaceVariant, if (i == spot) "🐹" else "", 44) {
                 if (i == spot) { score++; spot = -1; buzz(view) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RockPaper(name: String, s: S) {
-    val hands = listOf("✊", "✋", "✌️")
-    var mine by remember { mutableStateOf(-1) }
-    var theirs by remember { mutableStateOf(-1) }
-    var wins by remember { mutableStateOf(0) }
-    var losses by remember { mutableStateOf(0) }
-    val result = if (mine < 0) s.yourTurn else when ((mine - theirs + 3) % 3) { 1 -> s.youWin; 2 -> s.youLose; else -> s.draw }
-    GameScreen(name, "$wins : $losses", s, { mine = -1; theirs = -1; wins = 0; losses = 0 }) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(if (mine < 0) "❔  ❔" else "${hands[mine]}  ${hands[theirs]}", fontSize = 56.sp)
-            Text(result, fontSize = 20.sp)
-            Grid(3) { i ->
-                Cell(MaterialTheme.colorScheme.primaryContainer, hands[i], 40) {
-                    mine = i
-                    theirs = (0..2).random()
-                    if ((mine - theirs + 3) % 3 == 1) wins++
-                    if ((mine - theirs + 3) % 3 == 2) losses++
-                }
             }
         }
     }

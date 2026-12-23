@@ -17,7 +17,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-const val CHUNK = 64 * 1024
+const val CHUNK = 256 * 1024
 private const val MAX_FRAME = CHUNK + 1024
 
 private fun DataOutputStream.writeBlock(b: ByteArray) {

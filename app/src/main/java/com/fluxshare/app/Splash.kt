@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -104,7 +105,7 @@ fun Splash(onDone: () -> Unit) {
     val clock = remember { Animatable(0f) }
     val files = remember { flyers() }
     LaunchedEffect(Unit) {
-        clock.animateTo(1f, tween(2800, easing = LinearEasing))
+        clock.animateTo(1f, tween(3000, easing = LinearEasing))
         onDone()
     }
     val t = clock.value
@@ -138,8 +139,9 @@ fun Splash(onDone: () -> Unit) {
         }
         val icon = part(t, 0.54f, 0.68f)
         // arrows keep accelerating until they have left the screen
-        val fly = ((t - 0.68f) / 0.30f).coerceIn(0f, 1f).let { it * it }
-        val leave = part(t, 0.78f, 0.92f)
+        val straight = part(t, 0.66f, 0.73f)
+        val fly = ((t - 0.73f) / 0.25f).coerceIn(0f, 1f).let { it * it }
+        val leave = part(t, 0.80f, 0.93f)
         Box(
             Modifier.size(150.dp).graphicsLayer {
                 scaleX = 0.5f + 0.5f * icon
@@ -152,13 +154,30 @@ fun Splash(onDone: () -> Unit) {
                 Modifier.fillMaxSize().graphicsLayer { alpha = 1f - leave }
                     .background(Brush.linearGradient(listOf(Color(0xFF6CC0FF), Color(0xFF1A52E0))), RoundedCornerShape(38.dp)),
             )
+            // the curved arrows straighten out just before they set off
             listOf(R.drawable.arrow_top to 1f, R.drawable.arrow_bottom to -1f).forEach { (art, way) ->
+                // turn blue as the tile behind fades, so they stay visible on white
+                val ink = lerp(Color.White, Color(0xFF2B73F0), leave)
+                val move = Modifier.requiredSize(210.dp).graphicsLayer { translationX = way * side * fly * density }
                 Image(
                     painterResource(art), null,
-                    Modifier.requiredSize(210.dp).graphicsLayer { translationX = way * side * fly * density },
-                    // turn blue as the tile behind fades, so they stay visible on white
-                    colorFilter = ColorFilter.tint(lerp(Color.White, Color(0xFF2B73F0), leave)),
+                    move.graphicsLayer { alpha = 1f - straight },
+                    colorFilter = ColorFilter.tint(ink),
                 )
+                Canvas(move.graphicsLayer { alpha = straight }) {
+                    val y = size.height / 2 - way * 24.dp.toPx()
+                    fun x(dx: Float) = size.width / 2 + way * dx.dp.toPx()
+                    drawLine(ink, Offset(x(-40f), y), Offset(x(14f), y), 16.dp.toPx(), StrokeCap.Round)
+                    drawPath(
+                        Path().apply {
+                            moveTo(x(44f), y)
+                            lineTo(x(10f), y - 23.dp.toPx())
+                            lineTo(x(10f), y + 23.dp.toPx())
+                            close()
+                        },
+                        ink,
+                    )
+                }
             }
         }
         Text(

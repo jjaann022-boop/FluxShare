@@ -78,8 +78,8 @@ class Sender(host: String, port: Int, private val items: List<Item>) : Session()
             s.connect(InetSocketAddress(host, port), 10_000)
             s.soTimeout = 180_000
             val channel = SecureChannel.asSender(
-                DataInputStream(s.getInputStream().buffered()),
-                DataOutputStream(s.getOutputStream().buffered()),
+                DataInputStream(s.getInputStream().buffered(CHUNK)),
+                DataOutputStream(s.getOutputStream().buffered(CHUNK)),
             )
             code = channel.code
             phase = Phase.CONFIRM
@@ -95,8 +95,14 @@ class Sender(host: String, port: Int, private val items: List<Item>) : Session()
                 var left = item.size
                 item.open().use { stream ->
                     while (left > 0) {
-                        val n = stream.read(buf, 0, minOf(left, CHUNK.toLong()).toInt())
-                        if (n < 0) throw IOException("file changed")
+                        // fill the whole block before sending it
+                        val want = minOf(left, CHUNK.toLong()).toInt()
+                        var n = 0
+                        while (n < want) {
+                            val got = stream.read(buf, n, want - n)
+                            if (got < 0) throw IOException("file changed")
+                            n += got
+                        }
                         channel.send(buf, n)
                         left -= n
                         sent += n
@@ -120,8 +126,8 @@ class Receiver(private val context: Context) : Session() {
             s.soTimeout = 180_000
             phase = Phase.CONNECTING
             val channel = SecureChannel.asReceiver(
-                DataInputStream(s.getInputStream().buffered()),
-                DataOutputStream(s.getOutputStream().buffered()),
+                DataInputStream(s.getInputStream().buffered(CHUNK)),
+                DataOutputStream(s.getOutputStream().buffered(CHUNK)),
             )
             code = channel.code
             phase = Phase.CONFIRM
