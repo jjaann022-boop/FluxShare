@@ -128,11 +128,11 @@ fun Home(s: S, onGame: (Int) -> Unit) {
         }
         Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf("❌⭕" to s.xo, "🧠" to s.memory, "🔢" to "2048").forEachIndexed { i, (art, name) ->
+            listOf(s.xo, s.memory, "2048").forEachIndexed { i, name ->
                 Card(onClick = { onGame(i) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(art, fontSize = 28.sp)
-                        Spacer(Modifier.height(6.dp))
+                    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        GameIcon(i)
+                        Spacer(Modifier.height(8.dp))
                         Text(name, fontSize = 13.sp)
                     }
                 }

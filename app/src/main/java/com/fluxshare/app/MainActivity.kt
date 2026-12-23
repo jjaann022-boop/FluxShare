@@ -1,6 +1,16 @@
 package com.fluxshare.app
 
 import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -20,8 +30,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -273,7 +285,14 @@ private fun ColumnScope.Send(
     }
 }
 
-private class AppInfo(val label: String, val file: File, val split: Boolean)
+private class AppInfo(val label: String, val file: File, val split: Boolean, val icon: ImageBitmap)
+
+private fun Drawable.render(): ImageBitmap {
+    val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+    setBounds(0, 0, 144, 144)
+    draw(Canvas(bitmap))
+    return bitmap.asImageBitmap()
+}
 
 @Composable
 private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
@@ -289,7 +308,10 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
                 .distinctBy { it.packageName }
                 .filter { it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0 }
                 .map {
-                    AppInfo(it.loadLabel(pm).toString(), File(it.sourceDir), !it.splitSourceDirs.isNullOrEmpty())
+                    AppInfo(
+                        it.loadLabel(pm).toString(), File(it.sourceDir),
+                        !it.splitSourceDirs.isNullOrEmpty(), it.loadIcon(pm).render(),
+                    )
                 }
                 .sortedBy { it.label.lowercase() }
         }
@@ -299,24 +321,41 @@ private fun ColumnScope.Apps(s: S, onPick: (List<Item>) -> Unit) {
         Text(s.loading)
         return
     }
-    LazyColumn(Modifier.weight(1f)) {
+    LazyVerticalGrid(
+        GridCells.Fixed(4),
+        Modifier.weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         items(list) { app ->
-            val toggle = { chosen = if (app in chosen) chosen - app else chosen + app }
-            Row(
-                Modifier.fillMaxWidth().clickable(enabled = !app.split, onClick = toggle).padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val on = app in chosen
+            val scale by animateFloatAsState(if (on) 0.86f else 1f, spring(dampingRatio = 0.5f), label = "pick")
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .clickable(enabled = !app.split) { chosen = if (app in chosen) chosen - app else chosen + app }
+                    .alpha(if (app.split) 0.35f else 1f)
+                    .padding(vertical = 8.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Checkbox(app in chosen, { toggle() }, enabled = !app.split)
-                Column {
-                    Text(app.label)
-                    Text(
-                        if (app.split) s.splitApp else Formatter.formatShortFileSize(context, app.file.length()),
-                        fontSize = 12.sp,
-                    )
+                Box {
+                    Image(app.icon, null, Modifier.size(54.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+                    if (on) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).size(20.dp)
+                                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("✓", color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp) }
+                    }
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(app.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                Text(Formatter.formatShortFileSize(context, app.file.length()), fontSize = 10.sp)
             }
         }
     }
+    if (list.any { it.split }) Text(s.splitApp, fontSize = 11.sp)
     BigButton(s.done) {
         onPick(chosen.map { app -> Item("${app.label}.apk", app.file.length()) { app.file.inputStream() } })
     }

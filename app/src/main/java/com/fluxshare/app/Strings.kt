@@ -44,7 +44,7 @@ class S(val ar: Boolean) {
     val searching = t("جاري البحث… افتح «استقبال» على الهاتف الثاني", "Searching… open Receive on the other phone")
     val manual = t("أو اكتب العنوان الظاهر عند المستقبل", "Or type the address shown on the receiver")
     val connect = t("اتصال", "Connect")
-    val splitApp = t("تطبيق مجزّأ، غير مدعوم حالياً", "Split app, not supported yet")
+    val splitApp = t("التطبيقات الباهتة مجزّأة وغير مدعومة حالياً", "Faded apps are split APKs, not supported yet")
     val done = t("تم", "Done")
     val loading = t("جاري التحميل…", "Loading…")
     val waiting = t("بانتظار المرسل…", "Waiting for the sender…")

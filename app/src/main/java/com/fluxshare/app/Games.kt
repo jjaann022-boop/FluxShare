@@ -1,5 +1,10 @@
 package com.fluxshare.app
 
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,10 +12,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,10 +56,50 @@ private fun Grid(side: Int, cell: @Composable (Int) -> Unit) {
     }
 }
 
+private val RED = Color(0xFFFF5C7A)
+private val BLUE = Color(0xFF3B8BFF)
+
+/** Draws an X or O stroke by stroke as [p] goes from 0 to 1. */
+private fun DrawScope.mark(x: Boolean, p: Float, color: Color, at: Offset, side: Float, width: Float) {
+    if (x) {
+        val a = (p * 2).coerceAtMost(1f)
+        val b = (p * 2 - 1).coerceIn(0f, 1f)
+        if (a > 0f) drawLine(color, at, at + Offset(side * a, side * a), width, StrokeCap.Round)
+        if (b > 0f) drawLine(color, at + Offset(side, 0f), at + Offset(side - side * b, side * b), width, StrokeCap.Round)
+    } else {
+        drawArc(color, -90f, 360f * p, false, at, Size(side, side), style = Stroke(width, cap = StrokeCap.Round))
+    }
+}
+
+/** Hand-drawn icons for the three games on the home screen. */
 @Composable
-private fun Tile(text: String, size: Int, color: Color, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(14.dp), color = color) {
-        Box(contentAlignment = Alignment.Center) { Text(text, fontSize = size.sp, fontWeight = FontWeight.Bold) }
+fun GameIcon(game: Int) {
+    val colors = listOf(
+        listOf(Color(0xFF7C5CFF), Color(0xFF4A2BD0)),
+        listOf(Color(0xFFFF9A5C), Color(0xFFE8456B)),
+        listOf(Color(0xFF34D3A6), Color(0xFF0B7F8F)),
+    )[game]
+    Canvas(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(colors))) {
+        val u = size.width / 56f
+        fun box(x: Float, y: Float, w: Float, h: Float, c: Color) =
+            drawRoundRect(c, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(4 * u))
+        when (game) {
+            0 -> {
+                mark(true, 1f, Color.White, Offset(10 * u, 10 * u), 15 * u, 5 * u)
+                mark(false, 1f, Color.White, Offset(30 * u, 30 * u), 17 * u, 5 * u)
+            }
+            1 -> {
+                box(10f, 14f, 20f, 28f, Color.White.copy(alpha = 0.55f))
+                box(24f, 14f, 22f, 30f, Color.White)
+                drawCircle(colors[1], 6 * u, Offset(35 * u, 29 * u))
+            }
+            else -> {
+                box(10f, 10f, 17f, 17f, Color.White)
+                box(29f, 10f, 17f, 17f, Color.White.copy(alpha = 0.5f))
+                box(10f, 29f, 17f, 17f, Color.White.copy(alpha = 0.7f))
+                box(29f, 29f, 17f, 17f, Color(0xFFFFE066))
+            }
+        }
     }
 }
 
@@ -52,8 +108,10 @@ private val LINES = listOf(
     listOf(1, 4, 7), listOf(2, 5, 8), listOf(0, 4, 8), listOf(2, 4, 6),
 )
 
-private fun winner(b: List<String>): String? =
-    LINES.firstOrNull { (a, c, d) -> b[a] != "" && b[a] == b[c] && b[a] == b[d] }?.let { b[it[0]] }
+private fun winningLine(b: List<String>): List<Int>? =
+    LINES.firstOrNull { (a, c, d) -> b[a] != "" && b[a] == b[c] && b[a] == b[d] }
+
+private fun winner(b: List<String>): String? = winningLine(b)?.let { b[it[0]] }
 
 private fun computerMove(b: List<String>): Int {
     val free = b.indices.filter { b[it] == "" }
@@ -64,6 +122,8 @@ private fun computerMove(b: List<String>): Int {
 @Composable
 fun TicTacToe(s: S) {
     var board by remember { mutableStateOf(List(9) { "" }) }
+    var thinking by remember { mutableStateOf(false) }
+    val line = winningLine(board)
     val win = winner(board)
     val status = when {
         win == "X" -> s.youWin
@@ -71,15 +131,52 @@ fun TicTacToe(s: S) {
         board.none { it == "" } -> s.draw
         else -> s.yourTurn
     }
-    GameScreen(s.xo, status, s, { board = List(9) { "" } }) {
-        Grid(3) { i ->
-            Tile(board[i], 40, MaterialTheme.colorScheme.surfaceVariant) {
-                if (board[i] == "" && win == null) {
-                    var next = board.toMutableList().also { it[i] = "X" }
-                    if (winner(next) == null && "" in next) {
-                        next = next.also { it[computerMove(it)] = "O" }
+    LaunchedEffect(thinking) {
+        if (thinking) {
+            delay(450)
+            board = board.toMutableList().also { it[computerMove(it)] = "O" }
+            thinking = false
+        }
+    }
+    val strike by animateFloatAsState(if (line != null) 1f else 0f, tween(450, delayMillis = 250), label = "strike")
+    GameScreen(s.xo, status, s, { board = List(9) { "" }; thinking = false }) {
+        Box {
+            Grid(3) { i ->
+                val value = board[i]
+                val draw by animateFloatAsState(
+                    if (value == "") 0f else 1f,
+                    if (value == "") snap() else tween(350, easing = FastOutSlowInEasing),
+                    label = "mark",
+                )
+                Surface(
+                    onClick = {
+                        if (value == "" && !thinking && win == null) {
+                            board = board.toMutableList().also { it[i] = "X" }
+                            thinking = winner(board) == null && "" in board
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        if (value != "") {
+                            val side = size.width * 0.5f
+                            val pad = (size.width - side) / 2
+                            mark(value == "X", draw, if (value == "X") BLUE else RED, Offset(pad, pad), side, size.width * 0.11f)
+                        }
                     }
-                    board = next
+                }
+            }
+            if (line != null) {
+                val ink = MaterialTheme.colorScheme.onSurface
+                Canvas(Modifier.matchParentSize()) {
+                    val gap = 8.dp.toPx()
+                    val cell = (size.width - 2 * gap) / 3
+                    fun center(i: Int) = Offset((i % 3) * (cell + gap) + cell / 2, (i / 3) * (cell + gap) + cell / 2)
+                    val from = center(line.first())
+                    val to = center(line.last())
+                    drawLine(ink, from, from + (to - from) * strike, 7.dp.toPx(), StrokeCap.Round)
                 }
             }
         }
@@ -96,7 +193,7 @@ fun Memory(s: S) {
     var moves by remember { mutableStateOf(0) }
     LaunchedEffect(open) {
         if (open.size == 2) {
-            delay(700)
+            delay(800)
             if (cards[open[0]] == cards[open[1]]) found = found + open
             open = emptyList()
         }
@@ -107,28 +204,58 @@ fun Memory(s: S) {
     }) {
         Grid(4) { i ->
             val shown = i in open || i in found
-            Tile(if (shown) cards[i] else "?", 28, if (shown) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
-                if (!shown && open.size < 2) {
-                    open = open + i
-                    if (open.size == 2) moves++
-                }
+            val turn by animateFloatAsState(if (shown) 180f else 0f, tween(400, easing = FastOutSlowInEasing), label = "flip")
+            val scale by animateFloatAsState(if (i in found) 0.92f else 1f, spring(dampingRatio = 0.4f), label = "found")
+            val face = turn > 90f
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        rotationY = turn
+                        scaleX = scale
+                        scaleY = scale
+                        cameraDistance = 12f * density
+                    }
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (face) Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFD9E8FF)))
+                        else Brush.linearGradient(listOf(Color(0xFF4AA8FF), Color(0xFF1A52E0))),
+                    )
+                    .clickable {
+                        if (!shown && open.size < 2) {
+                            open = open + i
+                            if (open.size == 2) moves++
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                // counter-rotate so the picture is not mirrored
+                if (face) Text(cards[i], fontSize = 30.sp, modifier = Modifier.graphicsLayer { rotationY = 180f })
+                else Image(painterResource(R.drawable.ic_fg), null, Modifier.fillMaxSize())
             }
         }
     }
 }
 
-private fun addTile(b: List<Int>): List<Int> {
-    val free = b.indices.filter { b[it] == 0 }
-    if (free.isEmpty()) return b
-    return b.toMutableList().also { it[free.random()] = if ((1..10).random() == 1) 4 else 2 }
+/** A 2048 tile keeps its id while it moves, so it can slide instead of jumping. */
+private data class Block(val id: Int, val value: Int, val pos: Int, val gone: Boolean = false)
+
+private var nextId = 0
+
+private fun spawn(blocks: List<Block>): List<Block> {
+    val used = blocks.filter { !it.gone }.map { it.pos }.toSet()
+    val free = (0 until 16).filter { it !in used }
+    if (free.isEmpty()) return blocks
+    return blocks + Block(nextId++, if ((1..10).random() == 1) 4 else 2, free.random())
 }
 
-private fun newBoard() = addTile(addTile(List(16) { 0 }))
+private fun newBlocks() = spawn(spawn(emptyList()))
 
-/** dir: 0 left, 1 right, 2 up, 3 down. Returns the new board and points gained. */
-private fun slide(b: List<Int>, dir: Int): Pair<List<Int>, Int> {
-    val out = b.toMutableList()
+/** dir: 0 left, 1 right, 2 up, 3 down. Returns null if nothing moves. */
+private fun slide(blocks: List<Block>, dir: Int): Pair<List<Block>, Int>? {
+    val live = blocks.filter { !it.gone }.associateBy { it.pos }
+    val out = mutableListOf<Block>()
     var gained = 0
+    var moved = false
     for (line in 0 until 4) {
         val idx = List(4) { k ->
             when (dir) {
@@ -138,33 +265,52 @@ private fun slide(b: List<Int>, dir: Int): Pair<List<Int>, Int> {
                 else -> (3 - k) * 4 + line
             }
         }
-        val values = idx.map { b[it] }.filter { it != 0 }
-        val merged = mutableListOf<Int>()
+        val row = idx.mapNotNull { live[it] }
         var i = 0
-        while (i < values.size) {
-            if (i + 1 < values.size && values[i] == values[i + 1]) {
-                merged += values[i] * 2
-                gained += values[i] * 2
+        var slot = 0
+        while (i < row.size) {
+            val to = idx[slot++]
+            val first = row[i]
+            val second = row.getOrNull(i + 1)
+            if (second != null && second.value == first.value) {
+                out += first.copy(value = first.value * 2, pos = to)
+                out += second.copy(pos = to, gone = true)
+                gained += first.value * 2
+                moved = true
                 i += 2
             } else {
-                merged += values[i]
+                if (first.pos != to) moved = true
+                out += first.copy(pos = to)
                 i++
             }
         }
-        idx.forEachIndexed { k, pos -> out[pos] = merged.getOrElse(k) { 0 } }
     }
-    return out to gained
+    return if (moved) out to gained else null
+}
+
+private fun tileColor(v: Int) = when (v) {
+    2 -> Color(0xFFDCEBFF)
+    4 -> Color(0xFFBBD8FF)
+    8 -> Color(0xFF8CC0FF)
+    16 -> Color(0xFF5AA5FF)
+    32 -> Color(0xFF3B86F5)
+    64 -> Color(0xFF2563EB)
+    128 -> Color(0xFF34D3A6)
+    256 -> Color(0xFF14B8A6)
+    512 -> Color(0xFF8B5CF6)
+    1024 -> Color(0xFFEC4899)
+    else -> Color(0xFFF59E0B)
 }
 
 @Composable
 fun Game2048(s: S) {
-    var board by remember { mutableStateOf(newBoard()) }
+    var blocks by remember { mutableStateOf(newBlocks()) }
     var score by remember { mutableStateOf(0) }
-    val over = (0..3).all { slide(board, it).first == board }
+    val over = (0..3).all { slide(blocks, it) == null }
     val status = if (over) "${s.gameOver}  ${s.score}: $score" else "${s.score}: $score"
-    GameScreen("2048", status, s, { board = newBoard(); score = 0 }) {
-        Box(
-            Modifier.pointerInput(Unit) {
+    GameScreen("2048", status, s, { blocks = newBlocks(); score = 0 }) {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().aspectRatio(1f).pointerInput(Unit) {
                 var x = 0f
                 var y = 0f
                 detectDragGestures(
@@ -172,9 +318,8 @@ fun Game2048(s: S) {
                     onDragEnd = {
                         if (maxOf(abs(x), abs(y)) > 40f) {
                             val dir = if (abs(x) > abs(y)) (if (x < 0) 0 else 1) else (if (y < 0) 2 else 3)
-                            val (next, gained) = slide(board, dir)
-                            if (next != board) {
-                                board = addTile(next)
+                            slide(blocks, dir)?.let { (next, gained) ->
+                                blocks = spawn(next)
                                 score += gained
                             }
                         }
@@ -186,13 +331,39 @@ fun Game2048(s: S) {
                 }
             },
         ) {
-            Grid(4) { i ->
-                val v = board[i]
-                val color = if (v == 0) MaterialTheme.colorScheme.surfaceVariant
-                else MaterialTheme.colorScheme.primary.copy(alpha = (0.15f + Integer.numberOfTrailingZeros(v) * 0.06f).coerceAtMost(0.75f))
-                Surface(Modifier.fillMaxSize(), shape = RoundedCornerShape(12.dp), color = color) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (v != 0) Text("$v", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            val gap = 8.dp
+            val cell = (maxWidth - gap * 3) / 4
+            val empty = MaterialTheme.colorScheme.surfaceVariant
+            repeat(16) { p ->
+                Box(
+                    Modifier.offset((cell + gap) * (p % 4), (cell + gap) * (p / 4)).size(cell)
+                        .background(empty, RoundedCornerShape(12.dp)),
+                )
+            }
+            // merged-away tiles are drawn first so the surviving tile covers them
+            blocks.sortedByDescending { it.gone }.forEach { block ->
+                key(block.id) {
+                    val motion = tween<Dp>(160, easing = FastOutSlowInEasing)
+                    val x by animateDpAsState((cell + gap) * (block.pos % 4), motion, label = "x")
+                    val y by animateDpAsState((cell + gap) * (block.pos / 4), motion, label = "y")
+                    val pop = remember { Animatable(0.3f) }
+                    LaunchedEffect(block.value) {
+                        if (pop.value >= 1f) {
+                            delay(120)
+                            pop.animateTo(1.15f, tween(80))
+                        }
+                        pop.animateTo(1f, tween(140))
+                    }
+                    Box(
+                        Modifier.offset(x, y).size(cell)
+                            .graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                            .background(tileColor(block.value), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${block.value}", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                            color = if (block.value <= 8) Color(0xFF12356B) else Color.White,
+                        )
                     }
                 }
             }
