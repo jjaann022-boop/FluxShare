@@ -13,6 +13,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.animation.core.tween
@@ -57,23 +60,26 @@ import androidx.compose.ui.unit.sp
 import java.io.File
 import kotlin.concurrent.thread
 
-private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, GAME }
+private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, GAME, TROPHIES }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Config.load(getSharedPreferences("prefs", MODE_PRIVATE))
+        val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
+        Config.load(prefs)
+        History.load(prefs)
+        Records.load(prefs)
                 setContent { App() }
     }
 }
 
 @Composable
 private fun App() {
-    val dark = if (Config.theme == 0) isSystemInDarkTheme() else Config.theme == 2
+    val dark = if (Config.theme == 0) isSystemInDarkTheme() else Config.theme >= 2
     val s = remember(Config.lang) { S(Config.lang) }
     val accent = ACCENTS.getOrElse(Config.accent) { ACCENTS[0] }
     val main = if (dark) accent.first else accent.second
-    val page = if (dark) Color(0xFF0F1218) else Color(0xFFF8FAFF)
+    val page = if (Config.theme == 3) Color.Black else if (dark) Color(0xFF0F1218) else Color(0xFFF8FAFF)
     val soft = main.copy(alpha = if (dark) 0.14f else 0.07f).compositeOver(page)
     val tint = main.copy(alpha = if (dark) 0.28f else 0.18f).compositeOver(page)
     val base = if (dark) darkColorScheme(primary = main, onPrimary = Color(0xFF07101F))
@@ -105,6 +111,7 @@ private fun App() {
             Surface(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to top, 0.45f to page))) {
                     Main(s)
+                    UnlockBanner(s, Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(12.dp))
                 }
                 if (splash) Splash { splash = false }
             }
@@ -139,7 +146,7 @@ private fun Main(s: S) {
     val context = LocalContext.current
 
     fun open(target: Screen) {
-        session?.cancel()
+        session?.stop()
         session = null
         screen = target
     }
@@ -155,8 +162,13 @@ private fun Main(s: S) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
         // Settings and games are full pages of their own, without the tabs.
-        if (screen == Screen.SETTINGS || screen == Screen.GAME) {
-            PageHeader(if (screen == Screen.SETTINGS) s.settings else s.games) { leave() }
+        if (screen == Screen.SETTINGS || screen == Screen.GAME || screen == Screen.TROPHIES) {
+            val title = when (screen) {
+                Screen.SETTINGS -> s.settings
+                Screen.TROPHIES -> s.achievements
+                else -> s.games
+            }
+            PageHeader(title) { leave() }
         } else {
             TopBar(s, onHome = { open(Screen.HOME) }, onInvite = { invite(context, s) }, onSettings = { open(Screen.SETTINGS) })
             Tabs(
@@ -189,7 +201,7 @@ private fun Main(s: S) {
         if (current != null) {
             Transfer(s, current) { leave() }
         } else when (screen) {
-            Screen.HOME -> Home(s) { game = it; screen = Screen.GAME }
+            Screen.HOME -> Home(s, { screen = Screen.TROPHIES }) { game = it; screen = Screen.GAME }
             Screen.SEND -> Send(s, items, { items = it }, { screen = Screen.APPS }) { host, port ->
                 session = Sender(host, port, items)
             }
@@ -201,6 +213,7 @@ private fun Main(s: S) {
             Screen.FILES -> MyFiles(s)
             Screen.SETTINGS -> SettingsPage(s)
             Screen.GAME -> PlayGame(game, s)
+            Screen.TROPHIES -> TrophyPage(s)
         }
         }
     }
@@ -236,6 +249,12 @@ private fun ColumnScope.Send(
     val browser = remember { Browser(context) }
     DisposableEffect(Unit) { onDispose { browser.stop() } }
     var address by remember { mutableStateOf("") }
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents ?: return@rememberLauncherForActivityResult
+        val target = parseConnectLink(text)
+        if (target == null) Toast.makeText(context, s.badQr, Toast.LENGTH_LONG).show()
+        else connect(target.first, target.second)
+    }
     val ready = items.size in 1..200
     val manual = address.trim().split(":")
     val port = manual.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 }
@@ -249,6 +268,12 @@ private fun ColumnScope.Send(
                 Text("${s.selected}: ${items.size} ($total)", Modifier.weight(1f))
                 TextButton({ onItems(emptyList()) }) { Text(s.clear) }
             }
+        }
+        BigButton(s.scan, enabled = ready) {
+            scanner.launch(
+                ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setBeepEnabled(false).setOrientationLocked(false).setPrompt(s.scan),
+            )
         }
         Text(s.nearby, fontWeight = FontWeight.Bold)
         if (browser.peers.isEmpty()) {
@@ -369,6 +394,7 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
                 if (addresses.isEmpty()) Text(s.noNetwork, textAlign = TextAlign.Center)
                 else {
                     Text(s.yourAddress)
+                    receiver?.let { QrCode(connectLink(addresses.first(), it.port)) }
                     addresses.forEach { Text("\u200E$it:${receiver?.port}", fontSize = 22.sp) }
                 }
             }

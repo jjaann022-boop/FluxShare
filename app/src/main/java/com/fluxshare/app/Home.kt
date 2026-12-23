@@ -97,7 +97,7 @@ fun Tabs(s: S, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-fun Home(s: S, onGame: (Int) -> Unit) {
+fun Home(s: S, onTrophies: () -> Unit, onGame: (Int) -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
@@ -117,7 +117,11 @@ fun Home(s: S, onGame: (Int) -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1A52E0)),
             ) { Text(s.invite) }
         }
-        Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            FilledTonalButton(onTrophies) { Text("🏆 " + s.achievements) }
+        }
         gameNames(s).withIndex().filter { it.index != 5 }.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { (i, name) ->
@@ -177,8 +181,38 @@ private fun received(context: Context): List<Received> {
     return list
 }
 
+private fun openReceived(context: Context, s: S, uri: Uri, name: String, type: String) {
+    if (name.endsWith(".fxapk")) {
+        thread { installBundle(context, uri) }
+        return
+    }
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(view) }
+        .onFailure { Toast.makeText(context, s.cannotOpen, Toast.LENGTH_SHORT).show() }
+}
+
 @Composable
 fun MyFiles(s: S) {
+    val context = LocalContext.current
+    var tab by remember { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(s.myFiles, s.history).forEachIndexed { i, label ->
+                FilterChip(tab == i, { tab = i }, { Text(label) }, Modifier.weight(1f))
+            }
+        }
+        if (tab == 0) Files(s)
+        else HistoryList(s) { entry ->
+            val uri = Uri.parse(entry.uri)
+            val type = context.contentResolver.getType(uri)
+            if (type == null) Toast.makeText(context, s.cannotOpen, Toast.LENGTH_SHORT).show()
+            else openReceived(context, s, uri, entry.name, type)
+        }
+    }
+}
+
+@Composable
+private fun Files(s: S) {
     val context = LocalContext.current
     val files = remember { received(context) }
     if (files.isEmpty()) {
@@ -190,20 +224,7 @@ fun MyFiles(s: S) {
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(files) { f ->
-            Card(
-                onClick = {
-                    if (f.name.endsWith(".fxapk")) {
-                        thread { installBundle(context, f.uri) }
-                        return@Card
-                    }
-                    val view = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(f.uri, f.type)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    runCatching { context.startActivity(view) }
-                        .onFailure { Toast.makeText(context, s.cannotOpen, Toast.LENGTH_SHORT).show() }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Card(onClick = { openReceived(context, s, f.uri, f.name, f.type) }, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis)

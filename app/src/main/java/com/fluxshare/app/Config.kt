@@ -16,6 +16,7 @@ val ACCENTS = listOf(
     Color(0xFFC4A1FF) to Color(0xFF6D28D9),
     Color(0xFFFF9EC1) to Color(0xFFD1246B),
     Color(0xFFFFB870) to Color(0xFFC2560C),
+    Color(0xFFB8C2D1) to Color(0xFF4B5563),
 )
 
 /** User preferences. Change them through [edit] so they are saved. */

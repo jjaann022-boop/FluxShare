@@ -80,7 +80,7 @@ fun SettingsPage(s: S) {
             }
         }
         Section(R.drawable.i_theme, 0xFF6366F1, s.theme) {
-            Chips(listOf(s.system, s.light, s.dark), Config.theme, 3) { i -> Config.edit { theme = i } }
+            Chips(listOf(s.system, s.light, s.dark, s.black), Config.theme, 2) { i -> Config.edit { theme = i } }
         }
         Section(R.drawable.i_drop, 0xFFEC4899, s.accent) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

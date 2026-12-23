@@ -41,13 +41,34 @@ abstract class Session {
     @Volatile protected var socket: Socket? = null
     private val answers = LinkedBlockingQueue<Boolean>()
 
+    @Volatile private var stopped = false
+    protected var saved = 0
+
     fun answer(ok: Boolean) {
         if (answered) return
+        if (!ok) stopped = true
         answered = true
         answers.offer(ok)
     }
 
     protected fun userAccepted(): Boolean = answers.take()
+
+    /** Cancel asked for by the user, as opposed to the clean-up after a transfer. */
+    fun stop() {
+        stopped = true
+        cancel()
+    }
+
+    protected open fun savedUri(index: Int): String? = null
+
+    private fun record(sent: Boolean) {
+        val bad = if (stopped) Outcome.CANCELLED else Outcome.FAILED
+        files.forEachIndexed { i, (name, size) ->
+            val ok = phase == Phase.DONE || i < saved
+            History.add(Entry(name, size, System.currentTimeMillis(), sent, if (ok) Outcome.DONE else bad, savedUri(i)))
+        }
+        Records.check()
+    }
 
     open fun cancel() {
         answers.offer(false)
@@ -62,6 +83,7 @@ abstract class Session {
             } catch (e: Exception) {
                 phase = Phase.FAILED
             } finally {
+                record(this is Sender)
                 cancel()
             }
         }
@@ -118,6 +140,9 @@ class Sender(host: String, port: Int, private val items: List<Item>) : Session()
 class Receiver(private val context: Context) : Session() {
     private val server = ServerSocket(0)
     val port: Int = server.localPort
+    private val uris = mutableListOf<String>()
+
+    override fun savedUri(index: Int): String? = uris.getOrNull(index)
 
     init {
         run {
@@ -186,6 +211,8 @@ class Receiver(private val context: Context) : Session() {
                 }
             }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            uris += uri.toString()
+            saved++
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

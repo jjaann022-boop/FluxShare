@@ -107,6 +107,7 @@ fun TicTacToe(s: S) {
         }
     }
     val strike by animateFloatAsState(if (line != null) 1f else 0f, tween(450, delayMillis = 250), label = "strike")
+    LaunchedEffect(win) { if (win == "X") Records.win(0) }
     GameScreen(gameNames(s)[0], status, s, { board = List(9) { "" }; thinking = false }) {
         Box {
             Grid(3) { i ->
@@ -167,6 +168,9 @@ fun Memory(s: S) {
         }
     }
     val status = if (found.size == cards.size) "${s.youWin}  ${s.moves}: $moves" else "${s.moves}: $moves"
+    LaunchedEffect(found.size) {
+        if (found.size == cards.size) Records.score(1, moves.toLong(), System.currentTimeMillis())
+    }
     GameScreen(gameNames(s)[1], status, s, {
         cards = deck(); open = emptyList(); found = emptySet(); moves = 0
     }) {
@@ -276,7 +280,9 @@ fun Game2048(s: S) {
     var score by remember { mutableStateOf(0) }
     val over = (0..3).all { slide(blocks, it) == null }
     val status = if (over) "${s.gameOver}  ${s.score}: $score" else "${s.score}: $score"
-    GameScreen("2048", status, s, { blocks = newBlocks(); score = 0 }) {
+    var attempt by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(score) { if (score > 0) Records.score(2, score.toLong(), attempt) }
+    GameScreen("2048", status, s, { blocks = newBlocks(); score = 0; attempt = System.currentTimeMillis() }) {
         BoxWithConstraints(
             Modifier.fillMaxWidth().aspectRatio(1f).pointerInput(Unit) {
                 var x = 0f

@@ -103,6 +103,7 @@ fun GameIcon(game: Int) {
 @Composable
 fun PlayGame(game: Int, s: S) {
     val name = gameNames(s)[game]
+    LaunchedEffect(game) { Records.markPlayed(game) }
     key(game) {
         when (game) {
             0 -> TicTacToe(s)
@@ -158,6 +159,8 @@ private fun Snake(name: String, s: S) {
             }
         }
     }
+    val attempt = remember(run) { System.currentTimeMillis() }
+    LaunchedEffect(body.size - 3) { if (body.size - 3 > 0) Records.score(3, (body.size - 3).toLong(), attempt) }
     val status = (if (dead) "${s.gameOver}  " else "") + "${s.score}: ${body.size - 3}"
     GameScreen(name, status, s, {
         body = listOf(112, 111, 110); dir = 1 to 0; moved = 1 to 0; food = 40; dead = false; run++
@@ -208,6 +211,8 @@ private fun Mole(name: String, s: S) {
         }
         spot = -1
     }
+    val attempt = remember(run) { System.currentTimeMillis() }
+    LaunchedEffect(score) { if (score > 0) Records.score(4, (score).toLong(), attempt) }
     GameScreen(name, "${s.score}: $score   ⏱ $left", s, { score = 0; left = 30; run++ }) {
         Grid(3) { i ->
             Cell(if (i == spot) Color(0xFFB45309) else MaterialTheme.colorScheme.surfaceVariant, if (i == spot) "🐹" else "", 44) {
@@ -236,6 +241,7 @@ private fun GuessNumber(name: String, s: S) {
                                 "⌫" -> text = text.dropLast(1)
                                 "✓" -> text.toIntOrNull()?.let { guess ->
                                     tries++
+                                    if (guess == target && hint != s.youWin) Records.score(6, tries.toLong(), System.currentTimeMillis())
                                     hint = if (guess == target) s.youWin else if (guess < target) s.higher else s.lower
                                     text = ""
                                 }
@@ -256,6 +262,7 @@ private fun Simon(name: String, s: S) {
     var lit by remember { mutableStateOf(-1) }
     var playing by remember { mutableStateOf(false) }
     var over by remember { mutableStateOf(false) }
+    var run by remember { mutableStateOf(0) }
     LaunchedEffect(sequence) {
         if (sequence.isNotEmpty()) {
             playing = true
@@ -271,8 +278,10 @@ private fun Simon(name: String, s: S) {
     }
     val colors = listOf(Color(0xFF22C55E), Color(0xFFEF4444), Color(0xFFF59E0B), Color(0xFF3B82F6))
     val round = (sequence.size - 1).coerceAtLeast(0)
+    val attempt = remember(run) { System.currentTimeMillis() }
+    LaunchedEffect(round) { if (round > 0) Records.score(7, (round).toLong(), attempt) }
     val status = (if (over) "${s.gameOver}  " else "") + "${s.score}: $round"
-    GameScreen(name, status, s, { over = false; step = 0; sequence = listOf((0..3).random()) }) {
+    GameScreen(name, status, s, { run++; over = false; step = 0; sequence = listOf((0..3).random()) }) {
         Grid(2) { i ->
             Cell(colors[i].copy(alpha = if (lit == i) 1f else 0.35f)) {
                 if (!playing && !over && sequence.isNotEmpty()) {
@@ -309,6 +318,7 @@ private fun Puzzle15(name: String, s: S) {
     var tiles by remember { mutableStateOf(shuffledPuzzle()) }
     var moves by remember { mutableStateOf(0) }
     val solved = tiles == (1..15).toList() + 0
+    LaunchedEffect(solved) { if (solved) Records.score(8, moves.toLong(), System.currentTimeMillis()) }
     GameScreen(name, (if (solved) "${s.youWin}  " else "") + "${s.moves}: $moves", s, { tiles = shuffledPuzzle(); moves = 0 }) {
         BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
             val gap = 6.dp
@@ -349,6 +359,7 @@ private fun LightsOut(name: String, s: S) {
     var lights by remember { mutableStateOf(newLights()) }
     var moves by remember { mutableStateOf(0) }
     val solved = lights.none { it }
+    LaunchedEffect(solved) { if (solved) Records.score(9, moves.toLong(), System.currentTimeMillis()) }
     GameScreen(name, (if (solved) "${s.youWin}  " else "") + "${s.moves}: $moves", s, { lights = newLights(); moves = 0 }) {
         Grid(5) { i ->
             Cell(if (lights[i]) Color(0xFFFFD54A) else MaterialTheme.colorScheme.surfaceVariant) {
@@ -371,6 +382,7 @@ private fun Mines(name: String, s: S) {
     var open by remember { mutableStateOf(setOf<Int>()) }
     var dead by remember { mutableStateOf(false) }
     val won = !dead && open.size == 64 - 10
+    LaunchedEffect(won) { if (won) Records.win(10) }
     val status = if (dead) s.gameOver else if (won) s.youWin else "💣 10"
     GameScreen(name, status, s, { mines = emptySet(); open = emptySet(); dead = false }) {
         Grid(8) { i ->
@@ -425,6 +437,7 @@ private fun Reaction(name: String, s: S) {
                         2 -> {
                             result = (System.nanoTime() - since) / 1_000_000
                             if (best == 0L || result < best) best = result
+                            Records.score(11, result, System.currentTimeMillis())
                             4
                         }
                         else -> 1
@@ -458,6 +471,8 @@ private fun QuickMath(name: String, s: S) {
     LaunchedEffect(run) {
         while (left > 0) { delay(1000); left-- }
     }
+    val attempt = remember(run) { System.currentTimeMillis() }
+    LaunchedEffect(score) { if (score > 0) Records.score(12, (score).toLong(), attempt) }
     GameScreen(name, "${s.score}: $score   ⏱ $left", s, { q = question(); score = 0; left = 45; run++ }) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text(if (left > 0) q.text else s.gameOver, fontSize = 40.sp, fontWeight = FontWeight.Bold)
@@ -511,6 +526,7 @@ private fun ConnectFour(name: String, s: S) {
             thinking = false
         }
     }
+    LaunchedEffect(won) { if (won) Records.win(13) }
     val status = if (won) s.youWin else if (lost) s.youLose else if (full) s.draw else s.yourTurn
     GameScreen(name, status, s, { board = List(COLS * ROWS) { 0 }; thinking = false }) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -555,6 +571,8 @@ private fun OddColour(name: String, s: S) {
     val hue = remember(round, run) { (0..359).random().toFloat() }
     val base = Color.hsv(hue, 0.7f, 0.75f)
     val other = Color.hsv(hue, 0.7f, (0.95f - score * 0.006f).coerceAtLeast(0.83f))
+    val attempt = remember(run) { System.currentTimeMillis() }
+    LaunchedEffect(score) { if (score > 0) Records.score(14, (score).toLong(), attempt) }
     val status = (if (left == 0) "${s.gameOver}  " else "") + "${s.score}: $score   ⏱ $left"
     GameScreen(name, status, s, { score = 0; left = 30; round++; run++ }) {
         Grid(side) { i ->
