@@ -13,6 +13,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import android.widget.Toast
 import android.provider.OpenableColumns
 import android.text.format.Formatter
@@ -69,8 +74,19 @@ private fun App() {
     val dark = if (Config.theme == 0) isSystemInDarkTheme() else Config.theme == 2
     val s = remember(Config.lang) { S(Config.lang) }
     val accent = ACCENTS.getOrElse(Config.accent) { ACCENTS[0] }
-    val colors = if (dark) darkColorScheme(primary = accent.first, onPrimary = Color(0xFF07101F))
-    else lightColorScheme(primary = accent.second)
+    val main = if (dark) accent.first else accent.second
+    val page = if (dark) Color(0xFF0F1218) else Color(0xFFF8FAFF)
+    val soft = main.copy(alpha = if (dark) 0.14f else 0.07f).compositeOver(page)
+    val tint = main.copy(alpha = if (dark) 0.28f else 0.18f).compositeOver(page)
+    val base = if (dark) darkColorScheme(primary = main, onPrimary = Color(0xFF07101F))
+    else lightColorScheme(primary = main)
+    val colors = base.copy(
+        background = page, surface = page, surfaceVariant = soft, surfaceContainerHighest = soft,
+        surfaceContainerLow = soft, primaryContainer = tint, secondaryContainer = tint,
+        onPrimaryContainer = base.onSurface, onSecondaryContainer = base.onSurface,
+    )
+    // the status bar matches the top of the page gradient
+    val top = main.copy(alpha = 0.10f).compositeOver(page)
     val direction = if (s.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     val activity = LocalContext.current as ComponentActivity
@@ -78,7 +94,9 @@ private fun App() {
         @Suppress("DEPRECATION")
         activity.window.decorView.systemUiVisibility =
             if (dark) 0 else android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        activity.window.statusBarColor = if (dark) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
+        activity.window.statusBarColor = top.toArgb()
+        @Suppress("DEPRECATION")
+        activity.window.navigationBarColor = page.toArgb()
         if (Config.keepOn) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -87,7 +105,9 @@ private fun App() {
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
         MaterialTheme(colorScheme = colors) {
             Surface(Modifier.fillMaxSize()) {
-                Main(s)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to top, 0.45f to page))) {
+                    Main(s)
+                }
                 if (splash) Splash { splash = false }
             }
         }
@@ -155,7 +175,19 @@ private fun Main(s: S) {
             }
         }
         Spacer(Modifier.height(12.dp))
+        // a short fade-and-rise whenever the page changes
+        val appear = remember { Animatable(1f) }
+        LaunchedEffect(screen, session) {
+            appear.snapTo(0f)
+            appear.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+        }
         val current = session
+        Column(
+            Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+                alpha = appear.value
+                translationY = (1f - appear.value) * 40f
+            },
+        ) {
         if (current != null) {
             Transfer(s, current) { leave() }
         } else when (screen) {
@@ -171,6 +203,7 @@ private fun Main(s: S) {
             Screen.FILES -> MyFiles(s)
             Screen.SETTINGS -> SettingsPage(s)
             Screen.GAME -> PlayGame(game, s)
+        }
         }
     }
 }

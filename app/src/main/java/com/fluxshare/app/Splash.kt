@@ -21,6 +21,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -28,6 +30,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
 
 private fun part(t: Float, from: Float, to: Float): Float =
     FastOutSlowInEasing.transform(((t - from) / (to - from)).coerceIn(0f, 1f))
@@ -68,60 +73,91 @@ private fun FileBadge(kind: Int) {
     }
 }
 
+/** Where one flying file starts, drifts to and how it sways. Distances in dp. */
+private class Flyer(
+    val kind: Int, val startX: Float, val x: Float, val y: Float,
+    val delay: Float, val tilt: Float, val phase: Float, val scale: Float,
+)
+
+private fun range(from: Float, to: Float) = from + Random.nextFloat() * (to - from)
+
+private fun flyers() = List(12) { i ->
+    // one column each (shuffled order in height) keeps them random but not piled up
+    Flyer(
+        kind = i % 5,
+        startX = range(-150f, 150f),
+        x = -145f + (i % 6) * 58f + range(-18f, 18f),
+        y = (if (i < 6) -150f else 60f) + range(-70f, 70f),
+        delay = range(0f, 0.12f),
+        tilt = range(-35f, 35f),
+        phase = range(0f, 6.28f),
+        scale = range(0.7f, 1.05f),
+    )
+}
+
 /**
- * Files rise from the bottom, merge into the app icon, the two arrows move
- * apart in opposite directions, then the app fades in. About 2 s; tap to skip.
+ * Files fly up, swaying, gather into the app icon, then the two arrows take off
+ * in opposite directions as the app appears. Under 3 s; tap to skip.
  */
 @Composable
 fun Splash(onDone: () -> Unit) {
     val clock = remember { Animatable(0f) }
+    val files = remember { flyers() }
     LaunchedEffect(Unit) {
-        clock.animateTo(1f, tween(2200, easing = LinearEasing))
+        clock.animateTo(1f, tween(2800, easing = LinearEasing))
         onDone()
     }
     val t = clock.value
     val density = LocalDensity.current.density
     BoxWithConstraints(
         Modifier.fillMaxSize()
-            .graphicsLayer { alpha = 1f - part(clock.value, 0.88f, 1f) }
+            .graphicsLayer { alpha = 1f - part(clock.value, 0.86f, 1f) }
             .background(MaterialTheme.colorScheme.background)
             .clickable { onDone() },
         contentAlignment = Alignment.Center,
     ) {
         val bottom = maxHeight.value / 2 + 60f
-        // resting spots around the centre before merging (dp)
-        val spots = listOf(-120f to -40f, -62f to -112f, 0f to -138f, 62f to -112f, 120f to -40f)
-        spots.forEachIndexed { i, (sx, sy) ->
-            val rise = part(t, i * 0.025f, 0.30f + i * 0.025f)
-            val merge = part(t, 0.40f, 0.58f)
+        val side = maxWidth.value / 2 + 130f
+        files.forEach { f ->
+            val rise = part(t, f.delay, f.delay + 0.34f)
+            val merge = part(t, 0.44f + f.delay / 3, 0.60f + f.delay / 3)
             Box(
                 Modifier.graphicsLayer {
-                    translationX = sx * rise * (1f - merge) * density
-                    translationY = (bottom + (sy - bottom) * rise) * (1f - merge) * density
-                    val size = 1f - 0.6f * merge
+                    val sway = sin(t * 14f + f.phase)
+                    val px = f.startX + (f.x - f.startX) * rise + sway * 9f
+                    val py = bottom + (f.y - bottom) * rise + cos(t * 11f + f.phase) * 7f
+                    translationX = px * (1f - merge) * density
+                    translationY = py * (1f - merge) * density
+                    rotationZ = (f.tilt + sway * 14f) * (1f - merge)
+                    val size = f.scale * (1f - 0.65f * merge)
                     scaleX = size
                     scaleY = size
-                    alpha = 1f - part(t, 0.52f, 0.60f)
+                    alpha = 1f - part(merge, 0.7f, 1f)
                 },
-            ) { FileBadge(i) }
+            ) { FileBadge(f.kind) }
         }
-        val icon = part(t, 0.50f, 0.64f)
-        val move = part(t, 0.68f, 0.88f)
+        val icon = part(t, 0.54f, 0.68f)
+        // arrows keep accelerating until they have left the screen
+        val fly = ((t - 0.68f) / 0.30f).coerceIn(0f, 1f).let { it * it }
+        val leave = part(t, 0.78f, 0.92f)
         Box(
-            Modifier.size(150.dp)
-                .graphicsLayer {
-                    scaleX = 0.5f + 0.5f * icon
-                    scaleY = 0.5f + 0.5f * icon
-                    alpha = icon
-                }
-                .background(Brush.linearGradient(listOf(Color(0xFF6CC0FF), Color(0xFF1A52E0))), RoundedCornerShape(38.dp)),
+            Modifier.size(150.dp).graphicsLayer {
+                scaleX = 0.5f + 0.5f * icon
+                scaleY = 0.5f + 0.5f * icon
+                alpha = icon
+            },
             contentAlignment = Alignment.Center,
         ) {
-            // the upper arrow points right and the lower one left
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = 1f - leave }
+                    .background(Brush.linearGradient(listOf(Color(0xFF6CC0FF), Color(0xFF1A52E0))), RoundedCornerShape(38.dp)),
+            )
             listOf(R.drawable.arrow_top to 1f, R.drawable.arrow_bottom to -1f).forEach { (art, way) ->
                 Image(
                     painterResource(art), null,
-                    Modifier.requiredSize(210.dp).graphicsLayer { translationX = way * 22f * move * density },
+                    Modifier.requiredSize(210.dp).graphicsLayer { translationX = way * side * fly * density },
+                    // turn blue as the tile behind fades, so they stay visible on white
+                    colorFilter = ColorFilter.tint(lerp(Color.White, Color(0xFF2B73F0), leave)),
                 )
             }
         }
@@ -130,7 +166,7 @@ fun Splash(onDone: () -> Unit) {
             fontSize = 30.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.offset(y = 120.dp).graphicsLayer { alpha = part(clock.value, 0.62f, 0.78f) },
+            modifier = Modifier.offset(y = 120.dp).graphicsLayer { alpha = part(clock.value, 0.64f, 0.76f) },
         )
     }
 }
