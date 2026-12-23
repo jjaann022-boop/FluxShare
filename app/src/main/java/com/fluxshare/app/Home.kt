@@ -97,7 +97,7 @@ fun Tabs(s: S, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-fun Home(s: S, onTrophies: () -> Unit, onGame: (Int) -> Unit) {
+fun Home(s: S, onTrophies: () -> Unit, onHub: () -> Unit, onText: () -> Unit, onGame: (Int) -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
@@ -116,6 +116,10 @@ fun Home(s: S, onTrophies: () -> Unit, onGame: (Int) -> Unit) {
                 { invite(context, s) },
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1A52E0)),
             ) { Text(s.invite) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(onHub, Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(18.dp)) { Text("📡 " + s.hub, maxLines = 1) }
+            FilledTonalButton(onText, Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(18.dp)) { Text("📝 " + s.textShare, maxLines = 1) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)

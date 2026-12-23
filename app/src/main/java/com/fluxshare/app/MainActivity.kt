@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.sp
 import java.io.File
 import kotlin.concurrent.thread
 
-private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, GAME, TROPHIES }
+private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, GAME, TROPHIES, HUB, TEXT }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,29 +143,38 @@ private fun Main(s: S) {
     var game by remember { mutableStateOf(0) }
     var items by remember { mutableStateOf(listOf<Item>()) }
     var session by remember { mutableStateOf<Session?>(null) }
+    var group by remember { mutableStateOf(listOf<Pair<String, Sender>>()) }
     val context = LocalContext.current
 
+    fun sendText(host: String, port: Int, text: String) {
+        session = Sender(host, port, emptyList(), text)
+    }
+
     fun open(target: Screen) {
+        group.forEach { it.second.stop() }
+        group = emptyList()
         session?.stop()
         session = null
         screen = target
     }
     fun leave() {
-        if (session != null) {
+        if (session != null || group.isNotEmpty()) {
             items = emptyList()
             open(Screen.HOME)
         } else {
             screen = if (screen == Screen.APPS) Screen.SEND else Screen.HOME
         }
     }
-    BackHandler(screen != Screen.HOME || session != null) { leave() }
+    BackHandler(screen != Screen.HOME || session != null || group.isNotEmpty()) { leave() }
 
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
         // Settings and games are full pages of their own, without the tabs.
-        if (screen == Screen.SETTINGS || screen == Screen.GAME || screen == Screen.TROPHIES) {
+        if (screen == Screen.SETTINGS || screen == Screen.GAME || screen == Screen.TROPHIES || screen == Screen.HUB || screen == Screen.TEXT) {
             val title = when (screen) {
                 Screen.SETTINGS -> s.settings
                 Screen.TROPHIES -> s.achievements
+                Screen.HUB -> s.hub
+                Screen.TEXT -> s.textShare
                 else -> s.games
             }
             PageHeader(title) { leave() }
@@ -198,13 +207,31 @@ private fun Main(s: S) {
                 translationY = (1f - appear.value) * 40f
             },
         ) {
-        if (current != null) {
+        if (group.isNotEmpty()) {
+            GroupTransfer(s, group) { leave() }
+        } else if (current != null) {
             Transfer(s, current) { leave() }
         } else when (screen) {
-            Screen.HOME -> Home(s, { screen = Screen.TROPHIES }) { game = it; screen = Screen.GAME }
-            Screen.SEND -> Send(s, items, { items = it }, { screen = Screen.APPS }) { host, port ->
+            Screen.HOME -> Home(s, { screen = Screen.TROPHIES }, { screen = Screen.HUB }, { screen = Screen.TEXT }) { game = it; screen = Screen.GAME }
+            Screen.SEND -> Send(
+                s, items, { items = it }, { screen = Screen.APPS },
+                connectMany = { targets ->
+                    group = targets.map { (name, target) -> name to Sender(target.first, target.second, items) }
+                },
+            ) { host, port ->
                 session = Sender(host, port, items)
             }
+            Screen.HUB -> NearbyHub(
+                s,
+                sendFiles = { host, port ->
+                    // with nothing picked yet, go and pick first
+                    if (items.isEmpty()) screen = Screen.SEND else session = Sender(host, port, items)
+                },
+                sendText = ::sendText,
+                receive = { screen = Screen.RECEIVE },
+                writeText = { screen = Screen.TEXT },
+            )
+            Screen.TEXT -> TextShare(s, ::sendText)
             Screen.APPS -> Apps(s) { items = items + it; screen = Screen.SEND }
             Screen.RECEIVE -> {
                 val app = context.applicationContext
@@ -240,7 +267,8 @@ private fun fileItem(context: Context, uri: Uri): Item? {
 @Composable
 private fun ColumnScope.Send(
     s: S, items: List<Item>, onItems: (List<Item>) -> Unit,
-    pickApps: () -> Unit, connect: (String, Int) -> Unit,
+    pickApps: () -> Unit, connectMany: (List<Pair<String, Pair<String, Int>>>) -> Unit,
+    connect: (String, Int) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -249,6 +277,7 @@ private fun ColumnScope.Send(
     val browser = remember { Browser(context) }
     DisposableEffect(Unit) { onDispose { browser.stop() } }
     var address by remember { mutableStateOf("") }
+    var marked by remember { mutableStateOf(setOf<String>()) }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val text = result.contents ?: return@rememberLauncherForActivityResult
         val target = parseConnectLink(text)
@@ -281,9 +310,18 @@ private fun ColumnScope.Send(
             Text(s.searching, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
         browser.peers.forEach { (name, target) ->
-            OutlinedButton({ connect(target.first, target.second) }, Modifier.fillMaxWidth(), enabled = ready) {
-                Text(name)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (browser.peers.size > 1) {
+                    Checkbox(name in marked, { marked = if (it) marked + name else marked - name })
+                }
+                OutlinedButton({ connect(target.first, target.second) }, Modifier.weight(1f), enabled = ready) {
+                    Text(name)
+                }
             }
+        }
+        val targets = browser.peers.filterKeys { it in marked }.toList()
+        if (targets.size > 1) {
+            BigButton("${s.sendTo} (${targets.size})", enabled = ready) { connectMany(targets) }
         }
         Text(s.manual)
         OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), placeholder = { Text("192.168.1.5:40000") }, singleLine = true)
@@ -402,12 +440,13 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
             Phase.CONFIRM -> {
                 Text("\u200E${session.code}", fontSize = 48.sp, fontWeight = FontWeight.Bold)
                 Text(s.codeHint, textAlign = TextAlign.Center)
-                session.files.forEach { (name, size) ->
+                if (session.isText) Text("📝 " + s.textIncoming)
+                else session.files.forEach { (name, size) ->
                     Text("$name  •  ${Formatter.formatShortFileSize(context, size)}")
                 }
                 when {
                     session.answered -> Text(s.waitOther)
-                    receiver != null && session.files.isEmpty() -> Text(s.waitSender)
+                    receiver != null && session.files.isEmpty() && !session.isText -> Text(s.waitSender)
                     else -> {
                         BigButton(if (receiver != null) s.accept else s.matches) { session.answer(true) }
                         TextButton({ session.answer(false) }) { Text(s.reject) }
@@ -422,7 +461,7 @@ private fun Transfer(s: S, session: Session, close: () -> Unit) {
             Phase.DONE -> {
                 Text("✓", fontSize = 64.sp, color = MaterialTheme.colorScheme.primary)
                 Text(s.success, fontSize = 22.sp)
-                if (receiver != null) Text(s.savedTo, textAlign = TextAlign.Center)
+                if (receiver != null) Text(if (session.isText) s.textSaved else s.savedTo, textAlign = TextAlign.Center)
                 if (receiver != null && session.files.any { it.first.endsWith(".apk") || it.first.endsWith(".fxapk") }) {
                     Text(s.installHint, textAlign = TextAlign.Center)
                 }

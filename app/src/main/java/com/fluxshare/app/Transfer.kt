@@ -41,7 +41,10 @@ abstract class Session {
     @Volatile protected var socket: Socket? = null
     private val answers = LinkedBlockingQueue<Boolean>()
 
-    @Volatile private var stopped = false
+    @Volatile var stopped = false
+        private set
+    var isText by mutableStateOf(false)
+        protected set
     protected var saved = 0
 
     fun answer(ok: Boolean) {
@@ -63,7 +66,7 @@ abstract class Session {
 
     private fun record(sent: Boolean) {
         val bad = if (stopped) Outcome.CANCELLED else Outcome.FAILED
-        files.forEachIndexed { i, (name, size) ->
+        if (!isText) files.forEachIndexed { i, (name, size) ->
             val ok = phase == Phase.DONE || i < saved
             History.add(Entry(name, size, System.currentTimeMillis(), sent, if (ok) Outcome.DONE else bad, savedUri(i)))
         }
@@ -90,12 +93,13 @@ abstract class Session {
     }
 }
 
-class Sender(host: String, port: Int, private val items: List<Item>) : Session() {
+class Sender(host: String, port: Int, private val items: List<Item>, private val text: String? = null) : Session() {
     init {
         phase = Phase.CONNECTING
+        isText = text != null
         files = items.map { it.name to it.size }
-        run {
-            require(items.size in 1..MAX_FILES)
+        run body@{
+            require(text != null || items.size in 1..MAX_FILES)
             val s = Socket().also { socket = it }
             s.connect(InetSocketAddress(host, port), 10_000)
             s.soTimeout = 180_000
@@ -106,6 +110,15 @@ class Sender(host: String, port: Int, private val items: List<Item>) : Session()
             code = channel.code
             phase = Phase.CONFIRM
             if (!userAccepted()) throw IOException("cancelled")
+            if (text != null) {
+                // only announce it: the text itself leaves after the receiver accepts
+                channel.send("TEXT".toByteArray())
+                if (String(channel.receive()) != "OK") throw IOException("rejected")
+                phase = Phase.TRANSFER
+                channel.send(text.take(MAX_TEXT).toByteArray())
+                if (String(channel.receive()) != "DONE") throw IOException("not delivered")
+                return@body
+            }
             channel.send(items.size.toString().toByteArray())
             items.forEach { channel.send("${it.size}\n${it.name.take(180)}".toByteArray()) }
             if (String(channel.receive()) != "OK") throw IOException("rejected")
@@ -145,7 +158,7 @@ class Receiver(private val context: Context) : Session() {
     override fun savedUri(index: Int): String? = uris.getOrNull(index)
 
     init {
-        run {
+        run body@{
             val s = server.accept().also { socket = it }
             server.close() // one connection per session
             s.soTimeout = 180_000
@@ -156,7 +169,19 @@ class Receiver(private val context: Context) : Session() {
             )
             code = channel.code
             phase = Phase.CONFIRM
-            val count = String(channel.receive()).toInt()
+            val header = String(channel.receive())
+            if (header == "TEXT") {
+                isText = true
+                files = listOf("📝" to 0L)
+                val yes = userAccepted()
+                channel.send((if (yes) "OK" else "NO").toByteArray())
+                if (!yes) throw IOException("rejected")
+                phase = Phase.TRANSFER
+                Clips.add(String(channel.receive()).take(MAX_TEXT))
+                channel.send("DONE".toByteArray())
+                return@body
+            }
+            val count = header.toInt()
             require(count in 1..MAX_FILES)
             files = List(count) {
                 val parts = String(channel.receive()).split("\n", limit = 2)
