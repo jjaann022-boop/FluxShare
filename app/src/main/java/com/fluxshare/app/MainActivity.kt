@@ -44,7 +44,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
 
-private enum class Screen { HOME, SEND, APPS, RECEIVE, SETTINGS }
+private enum class Screen { HOME, SEND, APPS, RECEIVE, FILES, SETTINGS, XO, MEMORY, G2048 }
 
 private val ICONS = listOf(
     "Blue" to (Color(0xFF6CC0FF) to Color(0xFF1A52E0)),
@@ -82,10 +82,13 @@ private fun App(prefs: SharedPreferences) {
         activity.window.statusBarColor = if (dark) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
     }
 
+    var splash by remember { mutableStateOf(true) }
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
         MaterialTheme(colorScheme = colors) {
             Surface(Modifier.fillMaxSize()) {
-                if (!introDone) {
+                if (splash) {
+                    Splash(s) { splash = false }
+                } else if (!introDone) {
                     Intro(s) {
                         prefs.edit().putBoolean("intro", true).apply()
                         introDone = true
@@ -96,6 +99,7 @@ private fun App(prefs: SharedPreferences) {
                         onTheme = { theme = it; prefs.edit().putInt("theme", it).apply() },
                         onLang = { lang = it; prefs.edit().putString("lang", it).apply() },
                         prefs = prefs,
+                        onReplay = { introDone = false; splash = true },
                     )
                 }
             }
@@ -104,14 +108,20 @@ private fun App(prefs: SharedPreferences) {
 }
 
 @Composable
-private fun Logo(size: Int, icon: String = "Blue") {
+fun Logo(size: Int, icon: String = "Blue") {
     val (a, b) = ICONS.first { it.first == icon }.second
+    val art = when (icon) {
+        "Dark" -> R.drawable.ic_plane
+        "Green" -> R.drawable.ic_orbit
+        "Purple" -> R.drawable.ic_bolt
+        else -> R.drawable.ic_fg
+    }
     Box(
         Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp))
             .background(Brush.linearGradient(listOf(a, b))),
         contentAlignment = Alignment.Center,
     ) {
-        Image(painterResource(R.drawable.ic_fg), null, Modifier.requiredSize((size * 1.4f).dp))
+        Image(painterResource(art), null, Modifier.requiredSize((size * 1.4f).dp))
     }
 }
 
@@ -137,14 +147,14 @@ private fun Intro(s: S, onDone: () -> Unit) {
 }
 
 @Composable
-private fun BigButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth().height(56.dp), enabled = enabled) { Text(text, fontSize = 18.sp) }
+fun BigButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(onClick, Modifier.fillMaxWidth().height(56.dp), enabled = enabled, shape = RoundedCornerShape(18.dp)) { Text(text, fontSize = 18.sp) }
 }
 
 @Composable
 private fun Main(
     s: S, theme: Int, lang: String,
-    onTheme: (Int) -> Unit, onLang: (String) -> Unit, prefs: SharedPreferences,
+    onTheme: (Int) -> Unit, onLang: (String) -> Unit, prefs: SharedPreferences, onReplay: () -> Unit,
 ) {
     var screen by remember { mutableStateOf(Screen.HOME) }
     var items by remember { mutableStateOf(listOf<Item>()) }
@@ -160,40 +170,49 @@ private fun Main(
     }
     BackHandler(screen != Screen.HOME || session != null) { leave() }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp)) {
-        if (screen != Screen.HOME) TextButton({ leave() }) { Text(s.back) }
+    fun open(target: Screen) {
+        session?.cancel()
+        session = null
+        screen = target
+    }
+    val context = LocalContext.current
+
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        TopBar(s, onHome = { open(Screen.HOME) }, onInvite = { invite(context, s) }, onSettings = { open(Screen.SETTINGS) })
+        Tabs(
+            s,
+            selected = when (screen) {
+                Screen.SEND, Screen.APPS -> 0
+                Screen.RECEIVE -> 1
+                Screen.FILES -> 2
+                else -> -1
+            },
+        ) { i ->
+            val target = listOf(Screen.SEND, Screen.RECEIVE, Screen.FILES)[i]
+            if (screen != target) open(target)
+        }
+        Spacer(Modifier.height(12.dp))
         val current = session
         if (current != null) {
             Transfer(s, current) { leave() }
         } else when (screen) {
-            Screen.HOME -> Home(s, { screen = Screen.SEND }, { screen = Screen.RECEIVE }, { screen = Screen.SETTINGS })
+            Screen.HOME -> Home(s) { game ->
+                screen = listOf(Screen.XO, Screen.MEMORY, Screen.G2048)[game]
+            }
             Screen.SEND -> Send(s, items, { items = it }, { screen = Screen.APPS }) { host, port ->
                 session = Sender(host, port, items)
             }
             Screen.APPS -> Apps(s) { items = items + it; screen = Screen.SEND }
             Screen.RECEIVE -> {
-                val context = LocalContext.current.applicationContext
-                LaunchedEffect(Unit) { session = Receiver(context) }
+                val app = context.applicationContext
+                LaunchedEffect(Unit) { session = Receiver(app) }
             }
-            Screen.SETTINGS -> Settings(s, theme, lang, onTheme, onLang, prefs)
+            Screen.FILES -> MyFiles(s)
+            Screen.SETTINGS -> Settings(s, theme, lang, onTheme, onLang, prefs, onReplay)
+            Screen.XO -> TicTacToe(s)
+            Screen.MEMORY -> Memory(s)
+            Screen.G2048 -> Game2048(s)
         }
-    }
-}
-
-@Composable
-private fun Home(s: S, send: () -> Unit, receive: () -> Unit, settings: () -> Unit) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.weight(1f))
-        Logo(120)
-        Spacer(Modifier.height(16.dp))
-        Text("FluxShare", fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        Text(s.tagline, textAlign = TextAlign.Center)
-        Spacer(Modifier.weight(1f))
-        BigButton(s.send, onClick = send)
-        Spacer(Modifier.height(12.dp))
-        BigButton(s.receive, onClick = receive)
-        Spacer(Modifier.height(12.dp))
-        TextButton(settings) { Text(s.settings) }
     }
 }
 
@@ -381,7 +400,7 @@ private fun setIcon(context: Context, chosen: String) {
 @Composable
 private fun Settings(
     s: S, theme: Int, lang: String,
-    onTheme: (Int) -> Unit, onLang: (String) -> Unit, prefs: SharedPreferences,
+    onTheme: (Int) -> Unit, onLang: (String) -> Unit, prefs: SharedPreferences, onReplay: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     var icon by remember { mutableStateOf(prefs.getString("icon", "Blue") ?: "Blue") }
@@ -409,6 +428,7 @@ private fun Settings(
             }
         }
         Text(s.iconNote, fontSize = 12.sp)
+        TextButton(onReplay) { Text(s.replay) }
     }
 }
 
