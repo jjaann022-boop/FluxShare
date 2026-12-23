@@ -1,0 +1,193 @@
+package com.fluxshare.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.concurrent.thread
+
+class Item(val name: String, val size: Long, val open: () -> InputStream)
+
+enum class Phase { WAITING, CONNECTING, CONFIRM, TRANSFER, DONE, FAILED }
+
+private const val MAX_FILES = 200
+
+/** One transfer. UI reads the state; a background thread drives it. */
+abstract class Session {
+    var phase by mutableStateOf(Phase.WAITING)
+        protected set
+    var code by mutableStateOf("")
+        protected set
+    var progress by mutableStateOf(0f)
+        protected set
+    var files by mutableStateOf(listOf<Pair<String, Long>>())
+        protected set
+    var answered by mutableStateOf(false)
+        private set
+
+    @Volatile protected var socket: Socket? = null
+    private val answers = LinkedBlockingQueue<Boolean>()
+
+    fun answer(ok: Boolean) {
+        if (answered) return
+        answered = true
+        answers.offer(ok)
+    }
+
+    protected fun userAccepted(): Boolean = answers.take()
+
+    open fun cancel() {
+        answers.offer(false)
+        runCatching { socket?.close() }
+    }
+
+    protected fun run(block: () -> Unit) {
+        thread {
+            try {
+                block()
+                phase = Phase.DONE
+            } catch (e: Exception) {
+                phase = Phase.FAILED
+            } finally {
+                cancel()
+            }
+        }
+    }
+}
+
+class Sender(host: String, port: Int, private val items: List<Item>) : Session() {
+    init {
+        phase = Phase.CONNECTING
+        files = items.map { it.name to it.size }
+        run {
+            require(items.size in 1..MAX_FILES)
+            val s = Socket().also { socket = it }
+            s.connect(InetSocketAddress(host, port), 10_000)
+            s.soTimeout = 180_000
+            val channel = SecureChannel.asSender(
+                DataInputStream(s.getInputStream().buffered()),
+                DataOutputStream(s.getOutputStream().buffered()),
+            )
+            code = channel.code
+            phase = Phase.CONFIRM
+            if (!userAccepted()) throw IOException("cancelled")
+            channel.send(items.size.toString().toByteArray())
+            items.forEach { channel.send("${it.size}\n${it.name.take(180)}".toByteArray()) }
+            if (String(channel.receive()) != "OK") throw IOException("rejected")
+            phase = Phase.TRANSFER
+            val total = items.sumOf { it.size }.coerceAtLeast(1)
+            var sent = 0L
+            val buf = ByteArray(CHUNK)
+            for (item in items) {
+                var left = item.size
+                item.open().use { stream ->
+                    while (left > 0) {
+                        val n = stream.read(buf, 0, minOf(left, CHUNK.toLong()).toInt())
+                        if (n < 0) throw IOException("file changed")
+                        channel.send(buf, n)
+                        left -= n
+                        sent += n
+                        progress = sent.toFloat() / total
+                    }
+                }
+            }
+            if (String(channel.receive()) != "DONE") throw IOException("not saved")
+        }
+    }
+}
+
+class Receiver(private val context: Context) : Session() {
+    private val server = ServerSocket(0)
+    val port: Int = server.localPort
+
+    init {
+        run {
+            val s = server.accept().also { socket = it }
+            server.close() // one connection per session
+            s.soTimeout = 180_000
+            phase = Phase.CONNECTING
+            val channel = SecureChannel.asReceiver(
+                DataInputStream(s.getInputStream().buffered()),
+                DataOutputStream(s.getOutputStream().buffered()),
+            )
+            code = channel.code
+            phase = Phase.CONFIRM
+            val count = String(channel.receive()).toInt()
+            require(count in 1..MAX_FILES)
+            files = List(count) {
+                val parts = String(channel.receive()).split("\n", limit = 2)
+                val size = parts[0].toLong()
+                require(size >= 0)
+                safeName(parts[1]) to size
+            }
+            val ok = userAccepted()
+            channel.send((if (ok) "OK" else "NO").toByteArray())
+            if (!ok) throw IOException("rejected")
+            phase = Phase.TRANSFER
+            val total = files.sumOf { it.second }.coerceAtLeast(1)
+            var got = 0L
+            for ((name, size) in files) {
+                save(name, size, channel) { n ->
+                    got += n
+                    progress = got.toFloat() / total
+                }
+            }
+            channel.send("DONE".toByteArray())
+        }
+    }
+
+    private fun safeName(raw: String): String =
+        File(raw.replace('\\', '/')).name
+            .filter { it >= ' ' && it !in "\"*:<>?|" }
+            .trim().trimStart('.')
+            .take(180)
+            .ifEmpty { "file" }
+
+    private fun save(name: String, size: Long, channel: SecureChannel, onBytes: (Int) -> Unit) {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FluxShare")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+            if (name.endsWith(".apk", true)) {
+                put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+            }
+        }
+        val uri: Uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("cannot create file")
+        try {
+            resolver.openOutputStream(uri)!!.use { out ->
+                var left = size
+                while (left > 0) {
+                    val data = channel.receive()
+                    if (data.isEmpty() || data.size > left) throw IOException("bad size")
+                    out.write(data)
+                    left -= data.size
+                    onBytes(data.size)
+                }
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
+    override fun cancel() {
+        super.cancel()
+        runCatching { server.close() }
+    }
+}
