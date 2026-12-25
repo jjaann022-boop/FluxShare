@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.DataInputStream
@@ -17,9 +19,10 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
+import javax.net.SocketFactory
 import kotlin.concurrent.thread
 
-class Item(val name: String, val size: Long, val open: () -> InputStream)
+class Item(val name: String, val size: Long, val icon: ByteArray = ByteArray(0), val open: () -> InputStream)
 
 enum class Phase { WAITING, CONNECTING, CONFIRM, TRANSFER, DONE, FAILED }
 
@@ -31,8 +34,11 @@ abstract class Session {
         protected set
     var code by mutableStateOf("")
         protected set
-    var progress by mutableStateOf(0f)
-        protected set
+    /** Bytes finished for each file, and a small picture of it when there is one. */
+    val done = mutableStateListOf<Long>()
+    val icons = mutableStateListOf<ByteArray>()
+    val progress: Float
+        get() = done.sum().toFloat() / files.sumOf { it.second }.coerceAtLeast(1)
     var files by mutableStateOf(listOf<Pair<String, Long>>())
         protected set
     var answered by mutableStateOf(false)
@@ -48,7 +54,6 @@ abstract class Session {
         private set
     var isText by mutableStateOf(false)
         protected set
-    protected var saved = 0
 
     fun answer(ok: Boolean) {
         if (answered) return
@@ -65,15 +70,18 @@ abstract class Session {
         cancel()
     }
 
-    protected open fun savedUri(index: Int): String? = null
+    open fun savedUri(index: Int): String? = null
+
+    /** True when sending again will continue from where this one stopped. */
+    val canResume: Boolean
+        get() = done.indices.any { done[it] > 0 && done[it] < files[it].second }
 
     private fun record(sent: Boolean) {
         val bad = if (stopped) Outcome.CANCELLED else Outcome.FAILED
         if (!isText) files.forEachIndexed { i, (name, size) ->
-            val ok = phase == Phase.DONE || i < saved
+            val ok = phase == Phase.DONE || (done.getOrElse(i) { 0L } == size && (sent || savedUri(i) != null))
             History.add(Entry(name, size, System.currentTimeMillis(), sent, if (ok) Outcome.DONE else bad, savedUri(i)))
         }
-        Records.check()
     }
 
     open fun cancel() {
@@ -98,15 +106,32 @@ abstract class Session {
     }
 }
 
-class Sender(host: String, port: Int, private val items: List<Item>, private val text: String? = null) : Session() {
+class Sender(
+    hosts: List<String>, port: Int, private val items: List<Item>,
+    private val text: String? = null, factory: SocketFactory = SocketFactory.getDefault(),
+) : Session() {
     init {
         phase = Phase.CONNECTING
         isText = text != null
         files = items.map { it.name to it.size }
+        done.addAll(items.map { 0L })
+        icons.addAll(items.map { it.icon })
         run body@{
             require(text != null || items.size in 1..MAX_FILES)
-            val s = Socket().also { socket = it }
-            s.connect(InetSocketAddress(host, port), 10_000)
+            var connected: Socket? = null
+            var last: Exception = IOException("no address")
+            for (host in hosts) {
+                val attempt = factory.createSocket().also { socket = it }
+                try {
+                    attempt.connect(InetSocketAddress(host, port), if (hosts.size > 1) 5_000 else 10_000)
+                    connected = attempt
+                    break
+                } catch (e: IOException) {
+                    last = e
+                    attempt.close()
+                }
+            }
+            val s = connected ?: throw last
             s.soTimeout = 180_000
             val channel = SecureChannel.asSender(
                 DataInputStream(s.getInputStream().buffered(CHUNK)),
@@ -125,31 +150,14 @@ class Sender(host: String, port: Int, private val items: List<Item>, private val
                 return@body
             }
             channel.send(items.size.toString().toByteArray())
-            items.forEach { channel.send("${it.size}\n${it.name.take(180)}".toByteArray()) }
+            items.forEach {
+                channel.send("${it.size}\n${it.name.take(180)}".toByteArray())
+                channel.send(it.icon)
+            }
             if (String(channel.receive()) != "OK") throw IOException("rejected")
             phase = Phase.TRANSFER
-            val total = items.sumOf { it.size }.coerceAtLeast(1)
-            var sent = 0L
-            val buf = ByteArray(CHUNK)
-            for (item in items) {
-                var left = item.size
-                item.open().use { stream ->
-                    while (left > 0) {
-                        // fill the whole block before sending it
-                        val want = minOf(left, CHUNK.toLong()).toInt()
-                        var n = 0
-                        while (n < want) {
-                            val got = stream.read(buf, n, want - n)
-                            if (got < 0) throw IOException("file changed")
-                            n += got
-                        }
-                        channel.send(buf, n)
-                        left -= n
-                        sent += n
-                        progress = sent.toFloat() / total
-                    }
-                }
-            }
+            s.soTimeout = 60_000
+            items.forEachIndexed { i, item -> sendBody(channel, item.size, item.open) { done[i] = it } }
             if (String(channel.receive()) != "DONE") throw IOException("not saved")
         }
     }
@@ -158,9 +166,12 @@ class Sender(host: String, port: Int, private val items: List<Item>, private val
 class Receiver(private val context: Context) : Session() {
     private val server = ServerSocket(0)
     val port: Int = server.localPort
-    private val uris = mutableListOf<String>()
+    private val uris = mutableStateMapOf<Int, String>()
 
-    override fun savedUri(index: Int): String? = uris.getOrNull(index)
+    /** Unfinished files, so that sending the same one again continues it. */
+    private val partials = context.getSharedPreferences("partials", Context.MODE_PRIVATE)
+
+    override fun savedUri(index: Int): String? = uris[index]
 
     init {
         run body@{
@@ -188,24 +199,21 @@ class Receiver(private val context: Context) : Session() {
             }
             val count = header.toInt()
             require(count in 1..MAX_FILES)
-            files = List(count) {
+            val list = List(count) {
                 val parts = String(channel.receive()).split("\n", limit = 2)
                 val size = parts[0].toLong()
                 require(size >= 0)
+                icons.add(channel.receive())
                 safeName(parts[1]) to size
             }
+            done.addAll(list.map { 0L })
+            files = list
             val ok = userAccepted()
             channel.send((if (ok) "OK" else "NO").toByteArray())
             if (!ok) throw IOException("rejected")
             phase = Phase.TRANSFER
-            val total = files.sumOf { it.second }.coerceAtLeast(1)
-            var got = 0L
-            for ((name, size) in files) {
-                save(name, size, channel) { n ->
-                    got += n
-                    progress = got.toFloat() / total
-                }
-            }
+            s.soTimeout = 60_000
+            list.forEachIndexed { i, (name, size) -> save(i, name, size, channel) }
             channel.send("DONE".toByteArray())
         }
     }
@@ -217,8 +225,7 @@ class Receiver(private val context: Context) : Session() {
             .take(180)
             .ifEmpty { "file" }
 
-    private fun save(name: String, size: Long, channel: SecureChannel, onBytes: (Int) -> Unit) {
-        val resolver = context.contentResolver
+    private fun create(name: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FluxShare")
@@ -227,26 +234,26 @@ class Receiver(private val context: Context) : Session() {
                 put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
             }
         }
-        val uri: Uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        return context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("cannot create file")
-        try {
-            resolver.openOutputStream(uri)!!.use { out ->
-                var left = size
-                while (left > 0) {
-                    val data = channel.receive()
-                    if (data.isEmpty() || data.size > left) throw IOException("bad size")
-                    out.write(data)
-                    left -= data.size
-                    onBytes(data.size)
-                }
-            }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            uris += uri.toString()
-            saved++
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
-        }
+    }
+
+    private fun save(index: Int, name: String, size: Long, channel: SecureChannel) {
+        val resolver = context.contentResolver
+        val key = "$name|$size"
+        // an old partial file may have been removed by the system in the meantime
+        val old = partials.getString(key, null)?.let(Uri::parse)
+            ?.takeIf { runCatching { resolver.openInputStream(it)!!.close() }.isSuccess }
+        val uri = old ?: create(name).also { partials.edit().putString(key, it.toString()).apply() }
+        // on failure the pending file stays; Android removes it after a few days
+        receiveBody(
+            channel, size,
+            existing = { old?.let { resolver.openInputStream(it) } },
+            sink = { append -> resolver.openOutputStream(uri, if (append) "wa" else "wt")!! },
+        ) { done[index] = it }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        partials.edit().remove(key).apply()
+        uris[index] = uri.toString()
     }
 
     override fun cancel() {

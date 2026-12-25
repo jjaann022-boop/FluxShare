@@ -25,11 +25,11 @@ import java.util.Enumeration
  */
 
 /** Turns one installed app into a single item ready to send. Reads nothing yet. */
-fun appItem(label: String, files: List<File>): Item {
+fun appItem(label: String, files: List<File>, icon: ByteArray): Item {
     val name = label.replace('/', ' ').replace('\\', ' ')
     if (files.size == 1) {
         val apk = files[0]
-        return Item("$name.apk", apk.length()) { apk.inputStream() }
+        return Item("$name.apk", apk.length(), icon) { apk.inputStream() }
     }
     val parts = files.map { file ->
         val header = ByteArrayOutputStream()
@@ -40,7 +40,7 @@ fun appItem(label: String, files: List<File>): Item {
         header.toByteArray() to file
     }
     val total = parts.sumOf { (header, file) -> header.size + file.length() }
-    return Item("$name.fxapk", total) {
+    return Item("$name.fxapk", total, icon) {
         val streams = parts.asSequence().flatMap { (header, file) ->
             sequence<InputStream> {
                 yield(ByteArrayInputStream(header))

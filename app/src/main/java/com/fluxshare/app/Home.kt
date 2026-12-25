@@ -97,7 +97,7 @@ fun Tabs(s: S, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-fun Home(s: S, onTrophies: () -> Unit, onHub: () -> Unit, onText: () -> Unit, onGame: (Int) -> Unit) {
+fun Home(s: S, onHub: () -> Unit, onText: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(
@@ -120,25 +120,6 @@ fun Home(s: S, onTrophies: () -> Unit, onHub: () -> Unit, onText: () -> Unit, on
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(onHub, Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(18.dp)) { Text("📡 " + s.hub, maxLines = 1) }
             FilledTonalButton(onText, Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(18.dp)) { Text("📝 " + s.textShare, maxLines = 1) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(s.games, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            FilledTonalButton(onTrophies) { Text("🏆 " + s.achievements) }
-        }
-        gameNames(s).withIndex().filter { it.index != 5 }.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { (i, name) ->
-                    Card(onClick = { onGame(i) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            GameIcon(i)
-                            Spacer(Modifier.height(8.dp))
-                            Text(name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
         }
     }
 }
@@ -185,7 +166,7 @@ private fun received(context: Context): List<Received> {
     return list
 }
 
-private fun openReceived(context: Context, s: S, uri: Uri, name: String, type: String) {
+fun openReceived(context: Context, s: S, uri: Uri, name: String, type: String) {
     if (name.endsWith(".fxapk")) {
         thread { installBundle(context, uri) }
         return

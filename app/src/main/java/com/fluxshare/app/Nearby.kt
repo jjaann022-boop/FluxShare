@@ -3,7 +3,6 @@ package com.fluxshare.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,50 +99,5 @@ fun TextShare(s: S, send: (String, Int, String) -> Unit) {
                 }
             }
         }
-    }
-}
-
-/** One card per recipient, each with its own code, progress and result. */
-@Composable
-fun GroupTransfer(s: S, group: List<Pair<String, Sender>>, close: () -> Unit) {
-    val context = LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        group.firstOrNull()?.second?.files?.let { files ->
-            Text("${s.selected}: ${files.size} (${Formatter.formatShortFileSize(context, files.sumOf { it.second })})")
-        }
-        group.forEach { (name, sender) ->
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("📱  $name", fontWeight = FontWeight.Bold)
-                    when (sender.phase) {
-                        Phase.WAITING, Phase.CONNECTING -> Text(s.connecting)
-                        Phase.CONFIRM -> {
-                            Text("\u200E${sender.code}", fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                            if (sender.answered) Text(s.waitOther)
-                            else {
-                                Text(s.codeHint)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button({ sender.answer(true) }) { Text(s.matches) }
-                                    TextButton({ sender.answer(false) }) { Text(s.reject) }
-                                }
-                            }
-                        }
-                        Phase.TRANSFER -> {
-                            LinearProgressIndicator(progress = { sender.progress }, modifier = Modifier.fillMaxWidth())
-                            Text("${(sender.progress * 100).toInt()}%")
-                        }
-                        Phase.DONE -> Text("✓ " + s.success)
-                        Phase.FAILED -> {
-                            Text(if (sender.stopped) "— " + s.cancelled else "✗ " + s.failed)
-                            Text("\u200E${sender.error}", fontSize = 12.sp)
-                        }
-                    }
-                    if (sender.phase != Phase.DONE && sender.phase != Phase.FAILED) {
-                        TextButton({ sender.stop() }) { Text(s.cancel) }
-                    }
-                }
-            }
-        }
-        BigButton(s.done, onClick = close)
     }
 }

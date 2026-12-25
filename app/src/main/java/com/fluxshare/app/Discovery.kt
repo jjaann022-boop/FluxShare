@@ -12,7 +12,7 @@ private const val TYPE = "_fluxshare._tcp."
 
 fun localAddresses(): List<String> = runCatching {
     NetworkInterface.getNetworkInterfaces().toList()
-        .filter { it.isUp && !it.isLoopback && listOf("wlan", "ap", "swlan", "eth").any { p -> it.name.startsWith(p) } }
+        .filter { it.isUp && !it.isLoopback && listOf("wlan", "ap", "swlan", "softap", "eth").any { p -> it.name.startsWith(p) } }
         .flatMap { it.inetAddresses.toList() }
         .filterIsInstance<Inet4Address>()
         .mapNotNull { it.hostAddress }
